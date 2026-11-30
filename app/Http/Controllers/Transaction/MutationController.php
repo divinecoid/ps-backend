@@ -162,6 +162,12 @@ class MutationController extends Controller
                     // Barang yang sudah punya rak: dipindah antar rak (tanpa mengubah stok).
                     $moves = [];
                     $currentRequest = null;
+                    // Barcode => alasan barang tidak boleh masuk rak tujuannya.
+                    $mismatched = [];
+                    $targetRacks = Rack::with(['warehouse', 'model', 'color', 'size'])
+                        ->whereIn('id', array_column($data['items'], 'rack_id'))
+                        ->get()
+                        ->keyBy('id');
 
                     $seen = [];
 
@@ -176,6 +182,7 @@ class MutationController extends Controller
                     }
 
                     foreach ($data['items'] as $items) {
+                        $targetRack = $targetRacks[$items['rack_id']];
                         foreach ($items['barcodes'] as $barcode) {
                             ['prefix' => $prefix, 'group' => $group, 'sequence' => $sequence] = $this->parseBarcode($barcode);
                             if ($group != 'P') {
@@ -194,6 +201,8 @@ class MutationController extends Controller
                                     || ($sourceRackId && $existing->rack_id !== $sourceRackId)
                                 ) {
                                     $scannedBarcodes[] = $barcode;
+                                } elseif ($message = $targetRack->mismatchMessage($existing->model_id, $existing->color_id, $existing->size_id)) {
+                                    $mismatched[$barcode] = $message;
                                 } else {
                                     $moves[$barcode] = $existing;
                                 }
@@ -206,6 +215,8 @@ class MutationController extends Controller
                                     $invalidBarcodes[] = $barcode;
                                 } elseif ($sourceRackId && !$this->inSourceRack($sourceRackId, $legacy->model_id, $legacy->color_id, $legacy->size_id)) {
                                     $invalidBarcodes[] = $barcode;
+                                } elseif ($message = $targetRack->mismatchMessage($legacy->model_id, $legacy->color_id, $legacy->size_id)) {
+                                    $mismatched[$barcode] = $message;
                                 } else {
                                     $legacyProducts[$barcode] = $legacy;
                                 }
@@ -228,11 +239,14 @@ class MutationController extends Controller
                                 $invalidBarcodes[] = $barcode;
                                 continue;
                             }
+                            if ($message = $targetRack->mismatchMessage($requestDetail->model_id, $requestDetail->cutting->clothes->color_id, $requestDetail->size_id)) {
+                                $mismatched[$barcode] = $message;
+                            }
                         }
                     }
 
                     $totalInvalid = count($invalidBarcodes) + count($scannedBarcodes);
-                    if ($totalInvalid == 0 && ($currentRequest !== null || !empty($legacyProducts) || !empty($moves))) {//jika semuanya lolos validasi
+                    if ($totalInvalid == 0 && empty($mismatched) && ($currentRequest !== null || !empty($legacyProducts) || !empty($moves))) {//jika semuanya lolos validasi
                         $log = null;
                         $movements = [];
                         DB::transaction(function () use ($data, $currentRequest, $legacyProducts, $moves, $sourceRackId, &$log, &$movements) {
@@ -344,9 +358,18 @@ class MutationController extends Controller
                             'total_scanned' => $totalScanned,
                         ], "Successfully processed {$totalScanned} items");
                     } else {
-                        return $this->errorResponse(422, $totalInvalid . ' barcode tidak valid', [
+                        $errors = [];
+                        if ($totalInvalid > 0 || empty($mismatched)) {
+                            $errors[] = $totalInvalid . ' barcode tidak valid';
+                        }
+                        if (!empty($mismatched)) {
+                            $errors[] = count($mismatched) . ' barcode tidak sesuai rak tujuan. ' . reset($mismatched);
+                        }
+
+                        return $this->errorResponse(422, implode('. ', $errors), [
                             'invalid' => $invalidBarcodes,
                             'scanned' => $scannedBarcodes,
+                            'mismatched' => array_keys($mismatched),
                         ]);
                     }
 
@@ -449,10 +472,15 @@ class MutationController extends Controller
             [
                 'barcode' => 'required|string',
                 'source_rack_id' => ['nullable', Rule::exists('mdx_racks', 'id')->whereNull('deleted_at')],
+                // Rak tujuan; opsional karena aplikasi mobile versi lama tidak mengirimnya.
+                'rack_id' => ['nullable', Rule::exists('mdx_racks', 'id')->whereNull('deleted_at')],
             ],
             function ($data) {
                 $barcode = $data['barcode'];
                 $sourceRackId = $data['source_rack_id'] ?? null;
+                $targetRack = isset($data['rack_id'])
+                    ? Rack::with(['warehouse', 'model', 'color', 'size'])->find($data['rack_id'])
+                    : null;
 
                 ['prefix' => $prefix, 'group' => $group, 'sequence' => $sequence] = $this->parseBarcode($barcode);
 
@@ -464,6 +492,9 @@ class MutationController extends Controller
                     }
                     if ($sourceRackId && $existing->rack_id !== $sourceRackId) {
                         return $this->errorResponse(422, 'Barang tidak berada di rak asal yang dipilih');
+                    }
+                    if ($message = $targetRack?->mismatchMessage($existing->model_id, $existing->color_id, $existing->size_id)) {
+                        return $this->errorResponse(422, $message);
                     }
                     $cmt = CMT::where('code', explode('|', $barcode)[0])->first();
                     return $this->successResponse([
@@ -490,6 +521,9 @@ class MutationController extends Controller
                     }
                     if ($sourceRackId && !$this->inSourceRack($sourceRackId, $legacy->model_id, $legacy->color_id, $legacy->size_id)) {
                         return $this->errorResponse(422, 'Barang tidak berada di rak asal yang dipilih');
+                    }
+                    if ($message = $targetRack?->mismatchMessage($legacy->model_id, $legacy->color_id, $legacy->size_id)) {
+                        return $this->errorResponse(422, $message);
                     }
                     $cmt = CMT::where('code', explode('|', $barcode)[0])->first();
                     return $this->successResponse([
@@ -524,6 +558,10 @@ class MutationController extends Controller
 
                 if ($sourceRackId && !$this->inSourceRack($sourceRackId, $requestDetail->model_id, $requestDetail->cutting->clothes->color_id, $requestDetail->size_id)) {
                     return $this->errorResponse(422, 'Barang tidak berada di rak asal yang dipilih');
+                }
+
+                if ($message = $targetRack?->mismatchMessage($requestDetail->model_id, $requestDetail->cutting->clothes->color_id, $requestDetail->size_id)) {
+                    return $this->errorResponse(422, $message);
                 }
 
                 $cmt = $requestDetail->request->cmt;

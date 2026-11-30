@@ -43,6 +43,35 @@ class Rack extends Model
         return $this->belongsTo(Size::class, 'size_id');
     }
 
+    /**
+     * A small-warehouse (KECIL) rack may be tied to a model, color and/or size;
+     * only items matching every filled field may be put there. Returns what
+     * differs, or null when the item fits.
+     */
+    public function mismatchMessage($modelId, $colorId, $sizeId): ?string
+    {
+        if ($this->warehouse?->type !== 'KECIL') {
+            return null;
+        }
+
+        $differences = [];
+        foreach ([
+            ['model', 'model', $modelId, ProductModel::class],
+            ['warna', 'color', $colorId, Color::class],
+            ['ukuran', 'size', $sizeId, Size::class],
+        ] as [$label, $relation, $itemValue, $class]) {
+            $rackValue = $this->{$relation . '_id'};
+            if ($rackValue !== null && $rackValue !== $itemValue) {
+                $differences[] = "{$label} rak " . ($this->{$relation}?->name ?? '-')
+                    . ', barang ' . ($class::find($itemValue)?->name ?? '-');
+            }
+        }
+
+        return $differences
+            ? "Barang tidak sesuai rak {$this->name}: " . implode('; ', $differences)
+            : null;
+    }
+
     // Define relationship with Scanned Item model
     public function scanned_item()
     {
