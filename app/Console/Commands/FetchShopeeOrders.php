@@ -37,8 +37,12 @@ class FetchShopeeOrders extends Command
     /**
      * Execute the console command.
      */
+    private ShopeeService $shopeeService;
+
     public function handle(ShopeeService $shopeeService)
     {
+        $this->shopeeService = $shopeeService;
+
         $this->info('Starting Shopee Order Fetch...');
 
         $days = max(1, (int) $this->option('days'));
@@ -279,6 +283,8 @@ class FetchShopeeOrders extends Command
                 $this->info("   Creating New Order: " . $detail['order_sn']);
             }
 
+            $this->syncTrackingNumber($order, $detail);
+
             if (isset($detail['item_list'])) {
                 foreach ($detail['item_list'] as $itemData) {
 
@@ -323,6 +329,28 @@ class FetchShopeeOrders extends Command
                 'trace' => $e->getTraceAsString(),
                 'data' => $detail
             ]);
+        }
+    }
+
+    /**
+     * Simpan nomor resi asli (barcode label) ke awb_code. Hanya setelah pengiriman
+     * diatur di Shopee; sebelum itu Shopee belum punya resi. awb_code lama yang
+     * berisi order_sn ikut diganti.
+     */
+    private function syncTrackingNumber(Order $order, array $detail): void
+    {
+        $arranged = in_array($detail['order_status'] ?? '', ['PROCESSED', 'SHIPPED', 'TO_CONFIRM_RECEIVE'], true);
+        $missing = empty($order->awb_code) || $order->awb_code === $order->order_sn;
+
+        if (!$arranged || !$missing) {
+            return;
+        }
+
+        $tracking = $this->shopeeService->fetchTrackingNumber($order->order_sn);
+
+        if ($tracking) {
+            $order->update(['awb_code' => $tracking]);
+            $this->info("   AWB saved: {$tracking}");
         }
     }
 

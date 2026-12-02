@@ -22,12 +22,15 @@ class OrderItemController extends Controller
             'awb_code' => 'required|string'
         ]);
 
-        $awbCode = $request->input('awb_code');
+        $awbCode = trim($request->input('awb_code'));
 
-        // Find order by AWB code
+        // Find order by AWB code; fall back to order_sn for labels whose barcode is the order number
         $order = Order::where('awb_code', $awbCode)
             ->with(['marketplace', 'online_store'])
-            ->first();
+            ->first()
+            ?? Order::where('order_sn', $awbCode)
+                ->with(['marketplace', 'online_store'])
+                ->first();
 
         // Check if order exists
         if (!$order) {

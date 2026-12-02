@@ -136,11 +136,14 @@ class AutomateShopeeShipment extends Command
                 
                 $shopeeStatus = $detail['order_status'] ?? null;
 
-                $order->update([
+                $awb = $this->shopeeService->fetchTrackingNumber($order->order_sn);
+
+                $order->update(array_filter([
                     'status' => OrderStatus::READY_TO_PICKUP,
                     'readytoship_at' => now(),
-                    'readytoship_marketplace' => $shopeeStatus
-                ]);
+                    'readytoship_marketplace' => $shopeeStatus,
+                    'awb_code' => $awb,
+                ], fn ($v) => $v !== null));
                 $this->info("   Updated DB: Status=ready_to_pickup, AWB=" . ($awb ?? 'Pending'));
             }
 

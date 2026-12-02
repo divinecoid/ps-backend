@@ -347,7 +347,8 @@ class ShopeeController extends Controller
                 $detail = $detailResponse['response']['order_list'][0] ?? null;
                 
                 if ($detail) {
-                    $awb = $detail['order_sn'] ?? null;
+                    // Nomor resi asli (barcode label), bukan order_sn.
+                    $awb = $this->shopeeService->fetchTrackingNumber($request->order_sn);
                     if ($awb) {
                         $updateData['awb_code'] = $awb;
                     }

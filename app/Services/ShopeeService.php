@@ -402,6 +402,27 @@ class ShopeeService
     }
 
     /**
+     * The tracking number (nomor resi, same as the label barcode) or null when
+     * Shopee has none yet (shipment not arranged) or the call fails.
+     */
+    public function fetchTrackingNumber($orderSn): ?string
+    {
+        try {
+            $res = $this->getTrackingNumber($orderSn);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if (!empty($res['error'])) {
+            return null;
+        }
+
+        $tracking = trim((string) ($res['response']['tracking_number'] ?? ''));
+
+        return $tracking !== '' ? $tracking : null;
+    }
+
+    /**
      * The label format Shopee recommends for this order. It differs per courier,
      * e.g. NORMAL_AIR_WAYBILL or THERMAL_AIR_WAYBILL.
      */
