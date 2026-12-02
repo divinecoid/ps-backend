@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\MasterData\ColorController;
+use App\Http\Controllers\MasterData\SkuAliasController;
 use App\Http\Controllers\MasterData\InventoryController;
 use App\Http\Controllers\MasterData\MarketplaceController;
 use App\Http\Controllers\MasterData\OnlineStoreController;
@@ -184,6 +185,13 @@ Route::prefix('color')->middleware(['checkrole:admin', 'acm:master_warna,delete'
 Route::prefix('color')->middleware(['checkrole:admin', 'acm:master_warna,force_delete'])->group(function () {
     Route::delete('/force', [ColorController::class, 'multiForceDestroy']);
     Route::delete('{id}/force', [ColorController::class, 'forceDestroy']);
+});
+
+//SKU alias (marketplace order names -> master barcode values)
+Route::prefix('sku-alias')->middleware('checkrole:admin')->group(function () {
+    Route::get('/', [SkuAliasController::class, 'index']);
+    Route::post('/', [SkuAliasController::class, 'store']);
+    Route::delete('{id}', [SkuAliasController::class, 'destroy']);
 });
 
 //Model

@@ -138,25 +138,27 @@ class CheckerController extends Controller
         // Parse bundles like "PAKET3-LOGO48*POLOSPANJANG+POLOSPENDEK" with "BLUE=RED=WHITE"
         // into individual items: POLOSPANJANG BLUE, POLOSPANJANG RED, POLOSPANJANG WHITE, POLOSPENDEK Hitam
         $expandedRequired = [];
-        
+        $aliases = \App\Models\MasterData\SkuAlias::map();
+        $alias = fn(string $type, string $value) => \App\Models\MasterData\SkuAlias::resolve($type, $value, $aliases);
+
         foreach ($orderItems as $item) {
             $sku = trim($item->sku);
             $colorString = trim($item->color ?? '');
-            $size = trim($item->size ?? '');
+            $size = $alias('size', trim($item->size ?? ''));
             
             // Check if this is a bundle (contains PAKET, *, or +)
             if (preg_match('/^(?:PAKET(\d+)-)?(?:(.+?)\*)?([^+]+)(?:\+(.+))?$/i', $sku, $matches)) {
                 $quantity = isset($matches[1]) && $matches[1] ? (int)$matches[1] : 1;
                 $logo = isset($matches[2]) ? $matches[2] : null;
-                $mainSku = isset($matches[3]) ? trim($matches[3]) : '';
-                $extraSku = isset($matches[4]) ? trim($matches[4]) : null;
+                $mainSku = $alias('sku', isset($matches[3]) ? trim($matches[3]) : '');
+                $extraSku = isset($matches[4]) ? $alias('sku', trim($matches[4])) : null;
                 
                 // Split colors by = or |
                 $colors = $colorString ? preg_split('/[=|]/', $colorString) : [''];
                 
                 // Add main SKU items with their colors
                 for ($i = 0; $i < $quantity; $i++) {
-                    $itemColor = isset($colors[$i]) ? trim($colors[$i]) : 'Hitam';
+                    $itemColor = $alias('color', isset($colors[$i]) ? trim($colors[$i]) : 'Hitam');
                     $key = strtolower($mainSku) . '|' . strtolower($itemColor) . '|' . strtolower($size);
                     $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + 1;
                 }
@@ -168,7 +170,7 @@ class CheckerController extends Controller
                 }
             } else {
                 // Simple SKU, not a bundle
-                $key = strtolower($sku) . '|' . strtolower($colorString) . '|' . strtolower($size);
+                $key = strtolower($alias('sku', $sku)) . '|' . strtolower($alias('color', $colorString)) . '|' . strtolower($size);
                 $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + (int)$item->quantity_purchased;
             }
         }

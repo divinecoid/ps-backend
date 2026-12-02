@@ -139,7 +139,9 @@ class OrderItemController extends Controller
                 'order_id' => $orderId,
                 'total_items' => count($expandedItems),
                 'unique_items' => $orderItems->count(),
-                'items' => $expandedItems
+                'items' => $expandedItems,
+                // Order name => barcode value, keyed by SkuAlias::normalize(); the app applies it after splitting bundles.
+                'aliases' => \App\Models\MasterData\SkuAlias::map(),
             ]
         ], 200);
     }
