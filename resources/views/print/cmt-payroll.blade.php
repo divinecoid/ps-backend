@@ -26,10 +26,6 @@
         .items .num { text-align: right; white-space: nowrap; }
         .items .center { text-align: center; }
         .total td { font-weight: bold; font-size: 11px; background: #f5f5f5; }
-        .sign { margin-top: 14mm; page-break-inside: avoid; }
-        .sign td { width: 33.33%; text-align: center; vertical-align: bottom; padding: 0 6mm; }
-        .sign .space { height: 22mm; }
-        .sign .line { border-top: 1px solid #111; padding-top: 3px; }
         .printed { position: fixed; bottom: -10mm; left: 0; right: 0; font-size: 8px; color: #777; }
         .printed .page:after { content: counter(page); }
     </style>
@@ -98,12 +94,6 @@
                 <td class="num">{{ $rupiah($payroll->total_amount) }}</td>
             </tr>
         </tbody>
-    </table>
-
-    <table class="sign">
-        <tr><td>Dibuat oleh</td><td>Disetujui</td><td>Diterima (CMT)</td></tr>
-        <tr><td class="space"></td><td class="space"></td><td class="space"></td></tr>
-        <tr><td><div class="line">&nbsp;</div></td><td><div class="line">&nbsp;</div></td><td><div class="line">{{ $cmt?->name }}</div></td></tr>
     </table>
 </body>
 </html>
