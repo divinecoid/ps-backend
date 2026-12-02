@@ -307,7 +307,11 @@ class FetchShopeeOrders extends Command
                         ],
                         [
                             'item_name' => $itemData['item_name'],
-                            'sku' => $itemData['item_sku'] ?? null,
+                            // Prefer the variation SKU (what the shipping label prints);
+                            // fall back to the product-level SKU when it is empty.
+                            'sku' => (isset($itemData['model_sku']) && trim((string) $itemData['model_sku']) !== '')
+                                ? trim((string) $itemData['model_sku'])
+                                : ($itemData['item_sku'] ?? null),
                             'color' => $color,
                             'size' => $size,
                             'quantity_purchased' => $itemData['model_quantity_purchased'],
