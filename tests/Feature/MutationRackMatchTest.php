@@ -51,6 +51,7 @@ class MutationRackMatchTest extends TestCase
         $table('trx_fabric_cutting_fabrics', ['fabric_cutting_id', 'fabric_id']);
         $table('trx_receivedlogs', ['cmt_id', 'warehouse_id', 'request_id', 'user_id', 'received_date', 'notes', 'source_rack_id']);
         $table('trx_receivedlog_details', ['receivedlog_id', 'request_detail_id', 'model_id', 'color_id', 'size_id', 'qty', 'barcode']);
+        $table('trx_offline_sale_details', ['barcode']);
         $table('trx_mutation_histories', ['receivedlog_id', 'barcode', 'model_id', 'color_id', 'size_id', 'from_rack_id', 'to_rack_id', 'from_warehouse_id', 'to_warehouse_id', 'user_id']);
 
         $this->ids['model'] = $this->insert('mdx_models', ['sku' => 'LP', 'name' => 'Long Pants']);

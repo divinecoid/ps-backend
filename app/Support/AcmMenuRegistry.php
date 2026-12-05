@@ -30,6 +30,9 @@ class AcmMenuRegistry
             // Transaksi Toko Online
             'pesanan' => ['label' => 'Pesanan Toko Online'],
 
+            // Penjualan Offline
+            'penjualan_offline' => ['label' => 'Penjualan Offline'],
+
             // Master Data
             'master_gudang'      => ['label' => 'Master Gudang'],
             'master_rak'         => ['label' => 'Master Rak'],

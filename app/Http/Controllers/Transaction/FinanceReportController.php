@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Transaction;
 use App\Http\Controllers\Controller;
 use App\Http\Traits\CrudTrait;
 use App\Models\Transactions\CmtPayroll;
+use App\Models\MasterData\ProductCost;
 use App\Models\Transactions\ManualOutboundDetail;
+use App\Models\Transactions\OfflineSaleDetail;
 use App\Models\Transactions\OrderItem;
 use Illuminate\Http\Request;
 
@@ -14,7 +16,7 @@ class FinanceReportController extends Controller
     use CrudTrait;
 
     /**
-     * Margin per unit sold, marketplace (OrderItem.price) + manual outbound
+     * Margin per unit sold, marketplace (OrderItem.price) + offline sales (one row per line) + manual outbound
      * (ManualOutboundDetail.sell_price) combined, joined against the frozen
      * ProductCost.total_hpp snapshot for that unit.
      */
@@ -82,6 +84,48 @@ class FinanceReportController extends Controller
                     'margin_rp' => round($sellPrice - $hpp, 2),
                     'margin_pct' => $sellPrice > 0 ? round((($sellPrice - $hpp) / $sellPrice) * 100, 2) : null,
                     'is_estimated' => (bool) $isEstimated,
+                ]);
+            }
+        }
+
+        if (!$marketplaceId) {
+            $unitHpp = [];
+            $offlineDetails = OfflineSaleDetail::with(['product.cost', 'model', 'size', 'sale'])
+                ->when($dateFrom, fn($q) => $q->whereHas('sale', fn($q2) => $q2->whereDate('sale_date', '>=', $dateFrom)))
+                ->when($dateTo, fn($q) => $q->whereHas('sale', fn($q2) => $q2->whereDate('sale_date', '<=', $dateTo)))
+                ->when($modelId, fn($q) => $q->where('model_id', $modelId))
+                ->get();
+
+            foreach ($offlineDetails as $detail) {
+                // Pieces carry their own cost; dozens use the average cost of that model/color/size.
+                $cost = $detail->product?->cost;
+                if ($cost) {
+                    $perPiece = (float) $cost->total_hpp;
+                    $isEstimated = (bool) $cost->is_estimated;
+                } else {
+                    $key = "{$detail->model_id}|{$detail->color_id}|{$detail->size_id}";
+                    $unitHpp[$key] ??= ProductCost::whereHas('product', fn($q) => $q->withTrashed()->where([
+                        'model_id' => $detail->model_id,
+                        'color_id' => $detail->color_id,
+                        'size_id' => $detail->size_id,
+                    ]))->avg('total_hpp');
+                    $perPiece = (float) ($unitHpp[$key] ?? 0);
+                    $isEstimated = true;
+                }
+                $sellPrice = (float) ($detail->sell_price ?? 0);
+                $hpp = round($perPiece * $detail->qty_pieces, 2);
+
+                $rows->push([
+                    'channel' => 'offline',
+                    'source_id' => $detail->id,
+                    'model' => $detail->model?->name,
+                    'size' => $detail->size?->name,
+                    'qty' => $detail->qty_pieces,
+                    'sell_price' => $sellPrice,
+                    'hpp' => $hpp,
+                    'margin_rp' => round($sellPrice - $hpp, 2),
+                    'margin_pct' => $sellPrice > 0 ? round((($sellPrice - $hpp) / $sellPrice) * 100, 2) : null,
+                    'is_estimated' => $isEstimated || $detail->sell_price === null,
                 ]);
             }
         }

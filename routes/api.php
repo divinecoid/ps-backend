@@ -42,6 +42,7 @@ use App\Http\Controllers\Transaction\DashboardController;
 use Illuminate\Http\JsonResponse;
 use App\Http\Controllers\Api\MarketplaceAuthController;
 use App\Http\Controllers\Transaction\ManualOutboundController;
+use App\Http\Controllers\Transaction\OfflineSaleController;
 use App\Http\Controllers\PrintController;
 
 Route::post('/print/barcodes', [PrintController::class, 'barcodes'])->middleware('checkrole');
@@ -567,6 +568,17 @@ Route::prefix('outbound')->middleware('checkrole')->group(function () {
     Route::post('/unassign-order', [OrderController::class, 'unassignOrder']);
     Route::get('/assigned-orders', [OrderController::class, 'assignedOrders']);
     Route::post('/orders/{id}/mark-as-printed', [OrderController::class, 'markAsPrinted']);
+});
+
+//Penjualan Offline
+Route::prefix('offline-sales')->middleware(['checkrole', 'acm:penjualan_offline,read'])->group(function () {
+    Route::get('/', [OfflineSaleController::class, 'index']);
+    Route::get('/{id}', [OfflineSaleController::class, 'show']);
+});
+Route::prefix('offline-sales')->middleware(['checkrole', 'acm:penjualan_offline,create'])->group(function () {
+    Route::post('/validate-rack', [OfflineSaleController::class, 'validateRack']);
+    Route::post('/validate-barcode', [OfflineSaleController::class, 'validateBarcode']);
+    Route::post('/submit', [OfflineSaleController::class, 'submit']);
 });
 
 //Outbound Manual (Pengeluaran Stok Manual)

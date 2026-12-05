@@ -17,6 +17,7 @@ use App\Models\Transactions\Receivedlog;
 use App\Models\Transactions\ReceivedlogDetail;
 use App\Models\Transactions\RequestDetail;
 use App\Services\LegacyStockService;
+use App\Services\OfflineSaleService;
 use Illuminate\Support\Facades\Auth;
 use DB;
 use Illuminate\Support\Carbon;
@@ -187,6 +188,11 @@ class MutationController extends Controller
                             ['prefix' => $prefix, 'group' => $group, 'sequence' => $sequence] = $this->parseBarcode($barcode);
                             if ($group != 'P') {
                                 //jika bukan piece
+                                $invalidBarcodes[] = $barcode;
+                                continue;
+                            }
+                            if (app(OfflineSaleService::class)->pieceInSoldDozen($barcode)) {
+                                // lusinan induknya sudah dijual offline
                                 $invalidBarcodes[] = $barcode;
                                 continue;
                             }
@@ -483,6 +489,10 @@ class MutationController extends Controller
                     : null;
 
                 ['prefix' => $prefix, 'group' => $group, 'sequence' => $sequence] = $this->parseBarcode($barcode);
+
+                if (app(OfflineSaleService::class)->pieceInSoldDozen($barcode)) {
+                    return $this->errorResponse(422, 'Lusinan barang ini sudah dijual offline');
+                }
 
                 // Barang yang sudah punya rak boleh dipindah ke rak lain (mutasi antar rak).
                 $existing = Product::with(['model', 'color', 'size', 'rack'])->where('barcode', $barcode)->first();
