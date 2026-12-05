@@ -300,10 +300,16 @@ class FetchShopeeOrders extends Command
                         $size = trim($parts[1] ?? '');
                     }
 
+                    // Shopee reuses the same order_item_id for every variation of one
+                    // product in an order (e.g. "Abu Misty Tua,L" and "Maroon,L"), so the
+                    // variation (color + size) must be part of the key or the later
+                    // variation overwrites the earlier one and one line disappears.
                     OrderItem::updateOrCreate(
                         [
                             'order_id' => $order->id,
                             'order_item_id' => (string) $itemData['order_item_id'],
+                            'color' => $color,
+                            'size' => $size,
                         ],
                         [
                             'item_name' => $itemData['item_name'],
