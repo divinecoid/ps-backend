@@ -29,11 +29,11 @@ class InventoryController extends Controller
         return [
             'id' => $first->id,
             'model_id' => $first->model_id,
-            'model' => (object) ['name' => $first->model->name],
+            'model' => (object) ['name' => $first->model?->name],
             'color_id' => $first->color_id,
-            'color' => (object) ['name' => $first->color->name],
+            'color' => (object) ['name' => $first->color?->name],
             'size_id' => $first->size_id,
-            'size' => (object) ['name' => $first->size->name],
+            'size' => (object) ['name' => $first->size?->name],
             'rack_id' => $first->rack_id,
             'rack' => $first->rack ? (object) [
                 'code' => $first->rack->code,
@@ -51,7 +51,13 @@ class InventoryController extends Controller
         $page = max(1, (int) $request->input('page', 1));
 
         $query = ($withTrashed ? Inventory::withTrashed() : Inventory::query())
-            ->with(['model', 'color', 'size', 'rack', 'detail'])
+            ->with([
+                'model' => fn($q) => $q->withTrashed(),
+                'color' => fn($q) => $q->withTrashed(),
+                'size' => fn($q) => $q->withTrashed(),
+                'rack' => fn($q) => $q->withTrashed(),
+                'detail',
+            ])
             ->withSum('detail', 'quantity')
             ->orderBy('created_at');
         // Sorting happens after merging (a row's total only exists then).
@@ -73,9 +79,9 @@ class InventoryController extends Controller
                 [$column, $order] = array_pad(explode(',', $item), 2, 'asc');
                 $descending = strtolower(trim($order)) === 'desc';
                 $rows = $rows->sortBy(fn($r) => match (trim($column)) {
-                    'model.name' => $r['model']->name,
-                    'color.name' => $r['color']->name,
-                    'size.name' => $r['size']->name,
+                    'model.name' => $r['model']->name ?? '',
+                    'color.name' => $r['color']->name ?? '',
+                    'size.name' => $r['size']->name ?? '',
                     'rack.code', 'rack.name', 'rack_id' => $r['rack']->code ?? '',
                     'total' => $r['total'],
                     default => 0,
