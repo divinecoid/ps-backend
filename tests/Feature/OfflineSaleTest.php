@@ -214,4 +214,81 @@ class OfflineSaleTest extends TestCase
         $this->assertTrue(app(\App\Services\OfflineSaleService::class)->pieceInSoldDozen('CMT|NEW|LP|RED|L|P|7'));
         $this->assertFalse(app(\App\Services\OfflineSaleService::class)->pieceInSoldDozen('CMT|NEW|LP|RED|L|P|13'));
     }
+
+    public function test_items_and_racks_list_only_what_has_stock(): void
+    {
+        $item = ['model_id' => $this->ids['model'], 'color_id' => $this->ids['color'], 'size_id' => $this->ids['size']];
+
+        [$status, $body] = $this->call_('items', []);
+        $this->assertSame(200, $status);
+        $this->assertCount(1, $body['data']);
+        $this->assertSame('Long Pants / Merah / L', $body['data'][0]['label']);
+        $this->assertSame(30, $body['data'][0]['big_pieces']);
+        $this->assertSame(1, $body['data'][0]['small_pieces']);
+
+        $this->assertCount(1, app(OfflineSaleController::class)->items(Request::create('/', 'GET', ['search' => 'merah']))->getData(true)['data']);
+        $this->assertCount(0, app(OfflineSaleController::class)->items(Request::create('/', 'GET', ['search' => 'biru']))->getData(true)['data']);
+
+        [$status, $body] = $this->call_('racks', $item);
+        $this->assertSame(200, $status, json_encode($body));
+        $racks = collect($body['data'])->keyBy('code');
+        $this->assertSame(['B1', 'K1'], $racks->keys()->sort()->values()->all(), 'racks without the item are not listed');
+        $this->assertSame(30, $racks['B1']['pieces']);
+        $this->assertSame(2, $racks['B1']['dozens']);
+        $this->assertSame('KECIL', $racks['K1']['type']);
+        $this->assertSame(1, $racks['K1']['pieces']);
+
+        // A dozen barcode sitting on a small rack is not scannable stock.
+        $this->insert('mdx_products', $item + ['barcode' => 'CMT|LAMA|LP|RED|L|D|9', 'series' => 'LAMA', 'rack_id' => $this->ids['otherSmall']]);
+        [, $body] = $this->call_('racks', $item);
+        $this->assertSame(['B1', 'K1'], collect($body['data'])->pluck('code')->sort()->values()->all());
+
+        // A sold-out piece disappears from the list.
+        $this->sell([['rack_id' => $this->ids['small'], 'barcode' => self::PIECE]]);
+        [, $body] = $this->call_('racks', $item);
+        $this->assertSame(['B1'], collect($body['data'])->pluck('code')->all());
+        [, $body] = $this->call_('items', []);
+        $this->assertSame(0, $body['data'][0]['small_pieces']);
+    }
+
+    public function test_scanned_piece_must_be_the_item_that_was_picked(): void
+    {
+        $other = $this->insert('mdx_sizes', ['code' => 'XL', 'name' => 'XL']);
+
+        [$status, $body] = $this->sell([['rack_id' => $this->ids['small'], 'barcode' => self::PIECE, 'size_id' => $other]]);
+        $this->assertSame(422, $status);
+        $this->assertStringContainsString('bukan barang yang dipilih', $body['message']);
+        $this->assertNotNull(DB::table('mdx_products')->where('barcode', self::PIECE)->whereNull('deleted_at')->first());
+
+        [$status] = $this->sell([['rack_id' => $this->ids['small'], 'barcode' => self::PIECE, 'size_id' => $this->ids['size']]]);
+        $this->assertSame(200, $status);
+    }
+
+    public function test_item_list_filters_by_model_color_and_size_with_matching_options(): void
+    {
+        $blue = $this->insert('mdx_colors', ['code' => 'BLU', 'name' => 'Biru']);
+        $xl = $this->insert('mdx_sizes', ['code' => 'XL', 'name' => 'XL']);
+        $shirt = $this->insert('mdx_models', ['sku' => 'TS', 'name' => 'T-Shirt']);
+        // A second item: T-Shirt / Biru / XL, one piece on a small rack.
+        $this->insert('mdx_products', ['model_id' => $shirt, 'color_id' => $blue, 'size_id' => $xl, 'rack_id' => $this->ids['otherSmall'], 'barcode' => 'CMT|X|TS|BLU|XL|P|1', 'series' => 'X']);
+
+        $labels = fn(array $filters) => collect(app(OfflineSaleController::class)->items(Request::create('/', 'GET', $filters))->getData(true)['data'])->pluck('label')->all();
+        $facets = fn(array $filters) => app(OfflineSaleController::class)->itemFilterOptions(Request::create('/', 'GET', $filters))->getData(true)['data'];
+
+        $this->assertSame(['Long Pants / Merah / L', 'T-Shirt / Biru / XL'], $labels([]));
+        $this->assertSame(['T-Shirt / Biru / XL'], $labels(['model_id' => $shirt]));
+        $this->assertSame(['Long Pants / Merah / L'], $labels(['color_id' => $this->ids['color']]));
+        $this->assertSame([], $labels(['model_id' => $shirt, 'size_id' => $this->ids['size']]));
+
+        $all = $facets([]);
+        $this->assertSame(['Long Pants', 'T-Shirt'], array_column($all['models'], 'name'));
+        $this->assertSame(['Biru', 'Merah'], array_column($all['colors'], 'name'));
+        $this->assertSame(['L', 'XL'], array_column($all['sizes'], 'name'));
+
+        // Picking a model narrows the other lists, but not its own.
+        $byModel = $facets(['model_id' => $shirt]);
+        $this->assertSame(['Long Pants', 'T-Shirt'], array_column($byModel['models'], 'name'));
+        $this->assertSame(['Biru'], array_column($byModel['colors'], 'name'));
+        $this->assertSame(['XL'], array_column($byModel['sizes'], 'name'));
+    }
 }

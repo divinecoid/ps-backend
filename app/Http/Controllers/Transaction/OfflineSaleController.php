@@ -71,6 +71,37 @@ class OfflineSaleController extends Controller
         );
     }
 
+    /** Items with stock, searchable by model / color / size name, to start a sale from. */
+    public function items(Request $request)
+    {
+        return $this->successResponse(
+            $this->service->itemsWithStock($request->query('search'), min((int) $request->query('limit', 50), 200), $this->itemFilters($request))
+        );
+    }
+
+    /** Choices for the Model / Warna / Ukuran filters of the item list. */
+    public function itemFilterOptions(Request $request)
+    {
+        return $this->successResponse($this->service->itemFacets($this->itemFilters($request)));
+    }
+
+    private function itemFilters(Request $request): array
+    {
+        return array_filter($request->only(['model_id', 'color_id', 'size_id']), fn($v) => is_string($v) && $v !== '');
+    }
+
+    /** Racks that hold one model / color / size, each with its stock. */
+    public function racks(Request $request)
+    {
+        return $this->baseValidate($request, [
+            'model_id' => 'required|uuid',
+            'color_id' => 'required|uuid',
+            'size_id' => 'required|uuid',
+        ], fn($data) => $this->successResponse(
+            $this->service->racksWithItem($data['model_id'], $data['color_id'], $data['size_id'])
+        ));
+    }
+
     /** Scanned rack QR: the rack, its warehouse type, and (big warehouse) what it holds. */
     public function validateRack(Request $request)
     {
@@ -254,6 +285,11 @@ class OfflineSaleController extends Controller
             throw new \DomainException("Barang satuan dari rak {$rack->name} harus di-scan.");
         }
         $product = $this->service->resolvePiece($item['barcode'], $rack, lock: true);
+        foreach (['model_id', 'color_id', 'size_id'] as $field) {
+            if (!empty($item[$field]) && $item[$field] !== $product->{$field}) {
+                throw new \DomainException("Barang {$item['barcode']} bukan barang yang dipilih.");
+            }
+        }
         OfflineSaleDetail::create($base + [
             'type' => OfflineSaleDetail::PIECE,
             'barcode' => $item['barcode'],

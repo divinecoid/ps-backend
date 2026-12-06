@@ -573,6 +573,9 @@ Route::prefix('outbound')->middleware('checkrole')->group(function () {
 //Penjualan Offline
 Route::prefix('offline-sales')->middleware(['checkrole', 'acm:penjualan_offline,read'])->group(function () {
     Route::get('/', [OfflineSaleController::class, 'index']);
+    Route::get('/items', [OfflineSaleController::class, 'items']);
+    Route::get('/item-filters', [OfflineSaleController::class, 'itemFilterOptions']);
+    Route::get('/racks', [OfflineSaleController::class, 'racks']);
     Route::get('/{id}', [OfflineSaleController::class, 'show']);
 });
 Route::prefix('offline-sales')->middleware(['checkrole', 'acm:penjualan_offline,create'])->group(function () {

@@ -78,6 +78,175 @@ class OfflineSaleService
     }
 
     /**
+     * Items that have stock in a BESAR or KECIL warehouse, with the pieces in
+     * each, so the sale can start from "what the customer wants".
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function itemsWithStock(?string $search = null, int $limit = 50, array $filters = []): array
+    {
+        $rows = collect($this->stockItems())
+            ->filter(fn($r) => $this->matches($r, $filters))
+            ->filter(fn($r) => $this->matchesSearch($r, $search));
+
+        return $rows->sortBy('label', SORT_NATURAL | SORT_FLAG_CASE)->take($limit)->values()->all();
+    }
+
+    /**
+     * Choices for the Model / Warna / Ukuran filters. Each list only holds what
+     * still has stock under the other two filters, so no choice leads to an empty list.
+     *
+     * @return array{models:array,colors:array,sizes:array}
+     */
+    public function itemFacets(array $filters = []): array
+    {
+        $all = collect($this->stockItems());
+        $facet = function (string $idKey, string $nameKey) use ($all, $filters) {
+            $others = array_diff_key($filters, [$idKey => true]);
+
+            return $all->filter(fn($r) => $this->matches($r, $others))
+                ->unique($idKey)
+                ->map(fn($r) => ['id' => $r[$idKey], 'name' => $r[$nameKey]])
+                ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
+                ->values()
+                ->all();
+        };
+
+        return [
+            'models' => $facet('model_id', 'model'),
+            'colors' => $facet('color_id', 'color'),
+            'sizes' => $facet('size_id', 'size'),
+        ];
+    }
+
+    private function matches(array $row, array $filters): bool
+    {
+        foreach (['model_id', 'color_id', 'size_id'] as $key) {
+            if (!empty($filters[$key]) && $row[$key] !== $filters[$key]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function matchesSearch(array $row, ?string $search): bool
+    {
+        $needle = $search !== null ? mb_strtolower(trim($search)) : '';
+
+        return $needle === '' || str_contains(mb_strtolower($row['label']), $needle);
+    }
+
+    /** Every item that has stock in a big or small warehouse. */
+    private function stockItems(): array
+    {
+        $key = fn($m, $c, $s) => "$m|$c|$s";
+        $items = [];
+
+        Inventory::with(['model', 'color', 'size'])
+            ->withSum('detail', 'quantity')
+            ->whereHas('rack.warehouse', fn($q) => $q->where('type', 'BESAR'))
+            ->get()
+            ->each(function ($i) use (&$items, $key) {
+                $pieces = (int) $i->detail_sum_quantity;
+                if ($pieces <= 0) {
+                    return;
+                }
+                $k = $key($i->model_id, $i->color_id, $i->size_id);
+                $items[$k] ??= $this->itemRow($i->model_id, $i->color_id, $i->size_id, $i->model, $i->color, $i->size);
+                $items[$k]['big_pieces'] += $pieces;
+            });
+
+        Product::with(['model', 'color', 'size'])
+            ->selectRaw('model_id, color_id, size_id, COUNT(*) as pieces')
+            ->whereNotNull('rack_id')
+            ->where('barcode', 'like', '%|P|%') // only pieces can be scanned out of a small rack
+            ->whereHas('rack.warehouse', fn($q) => $q->where('type', 'KECIL'))
+            ->groupBy('model_id', 'color_id', 'size_id')
+            ->get()
+            ->each(function ($p) use (&$items, $key) {
+                $k = $key($p->model_id, $p->color_id, $p->size_id);
+                $items[$k] ??= $this->itemRow($p->model_id, $p->color_id, $p->size_id, $p->model, $p->color, $p->size);
+                $items[$k]['small_pieces'] += (int) $p->pieces;
+            });
+
+        return array_values($items);
+    }
+
+    private function itemRow($modelId, $colorId, $sizeId, $model, $color, $size): array
+    {
+        $names = [
+            $model?->name ?: $model?->sku,
+            $color?->name ?: $color?->code,
+            $size?->name ?: $size?->code,
+        ];
+
+        return [
+            'model_id' => $modelId,
+            'color_id' => $colorId,
+            'size_id' => $sizeId,
+            'model' => $names[0],
+            'color' => $names[1],
+            'size' => $names[2],
+            'label' => implode(' / ', array_filter($names)),
+            'big_pieces' => 0,
+            'small_pieces' => 0,
+        ];
+    }
+
+    /**
+     * Racks that hold one item, with the pieces in each. Big racks count the
+     * inventory quantity; small racks count the piece rows that sit on them.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function racksWithItem(string $modelId, string $colorId, string $sizeId): array
+    {
+        $where = ['model_id' => $modelId, 'color_id' => $colorId, 'size_id' => $sizeId];
+        $rows = [];
+
+        Inventory::with('rack.warehouse')
+            ->withSum('detail', 'quantity')
+            ->where($where)
+            ->get()
+            ->each(function ($i) use (&$rows) {
+                $pieces = (int) $i->detail_sum_quantity;
+                if ($pieces <= 0 || $i->rack?->warehouse?->type !== 'BESAR') {
+                    return;
+                }
+                $rows[$i->rack_id] = $this->rackRow($i->rack, 'BESAR', ($rows[$i->rack_id]['pieces'] ?? 0) + $pieces);
+            });
+
+        Product::whereNotNull('rack_id')
+            ->where('barcode', 'like', '%|P|%')
+            ->where($where)
+            ->selectRaw('rack_id, COUNT(*) as pieces')
+            ->groupBy('rack_id')
+            ->get()
+            ->each(function ($p) use (&$rows) {
+                $rack = Rack::with('warehouse')->find($p->rack_id);
+                if ($rack?->warehouse?->type === 'KECIL') {
+                    $rows[$rack->id] = $this->rackRow($rack, 'KECIL', (int) $p->pieces);
+                }
+            });
+
+        return collect($rows)->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()->all();
+    }
+
+    private function rackRow(Rack $rack, string $type, int $pieces): array
+    {
+        return [
+            'rack_id' => $rack->id,
+            'code' => $rack->code,
+            'name' => $rack->name,
+            'warehouse' => $rack->warehouse?->name,
+            'type' => $type,
+            'pieces' => $pieces,
+            'dozens' => $type === 'BESAR' ? intdiv($pieces, self::DOZEN_QTY) : null,
+        ];
+    }
+
+    /**
      * Checks a dozen (D) barcode against a big-warehouse rack.
      *
      * @return array{barcode:string,series:?string,model_id:string,color_id:string,size_id:string,
