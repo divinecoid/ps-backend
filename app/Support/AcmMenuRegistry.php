@@ -29,6 +29,7 @@ class AcmMenuRegistry
 
             // Transaksi Toko Online
             'pesanan' => ['label' => 'Pesanan Toko Online'],
+            'pengantaran_gagal' => ['label' => 'Pengantaran Gagal'],
 
             // Penjualan Offline
             'penjualan_offline' => ['label' => 'Penjualan Offline'],

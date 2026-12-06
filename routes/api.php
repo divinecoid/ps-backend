@@ -535,6 +535,17 @@ Route::prefix('report/online-outbound')->middleware(['checkrole', 'acm:pesanan,r
     Route::get('/options', [$c, 'options']);
 });
 
+// Pengantaran Gagal (failed deliveries, tracked through the marketplace appeal)
+Route::prefix('failed-delivery')->middleware(['checkrole', 'acm:pengantaran_gagal,read'])->group(function () {
+    $c = \App\Http\Controllers\Transaction\FailedDeliveryController::class;
+    Route::get('/', [$c, 'index']);
+    Route::get('/export', [$c, 'export']);
+    Route::get('/options', [$c, 'options']);
+});
+Route::prefix('failed-delivery')->middleware(['checkrole', 'acm:pengantaran_gagal,update'])->group(function () {
+    Route::patch('/{id}', [\App\Http\Controllers\Transaction\FailedDeliveryController::class, 'update']);
+});
+
 // Return Receipts
 Route::prefix('return-receipt')->middleware(['checkrole', 'acm:retur_barang,read'])->group(function () {
     Route::get('/', [App\Http\Controllers\Transaction\ReturnReceiptController::class, 'index']);

@@ -2,6 +2,7 @@
 
 use App\Jobs\FetchShopeeOrdersJob;
 use App\Jobs\RefreshShopeeTokenJob;
+use App\Jobs\DetectFailedDeliveriesJob;
 use App\Jobs\FetchTiktokOrdersJob;
 use App\Jobs\RefreshTiktokTokenJob;
 use Illuminate\Foundation\Inspiring;
@@ -52,6 +53,13 @@ Schedule::job(new FetchTiktokOrdersJob(minutes: 30))
     ->everyFiveMinutes()
     ->withoutOverlapping()
     ->name('tiktok-fetch-recent-orders')
+    ->onOneServer();
+
+// Courier tracking of shipped orders -> Pengantaran Gagal
+Schedule::job(new DetectFailedDeliveriesJob())
+    ->hourly()
+    ->withoutOverlapping()
+    ->name('failed-delivery-detect')
     ->onOneServer();
 
 // Delete pre-generated barcode PDFs past their retention period (default 30 days)

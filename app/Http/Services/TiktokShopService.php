@@ -192,6 +192,28 @@ class TiktokShopService
         return $this->request('GET', $path, $params, null, $accessToken);
     }
 
+    /**
+     * Courier tracking events of an order: data.tracking[] with action_code,
+     * description and update_time_millis (newest first).
+     */
+    public function getOrderTracking(string $orderId): array
+    {
+        $cipher = (string) $this->store()->shop_cipher;
+        if ($cipher === '') {
+            $shop = $this->getPrimaryShop();
+            $this->rememberShop($shop);
+            $cipher = (string) $shop['cipher'];
+        }
+
+        $accessToken = $this->getAccessToken();
+
+        return $this->request('GET', '/fulfillment/202309/orders/' . $orderId . '/tracking', [
+            'app_key'     => $this->getAppKey(),
+            'shop_cipher' => $cipher,
+            'timestamp'   => time(),
+        ], null, $accessToken);
+    }
+
     public function getPackageHandoverTimeSlots(string $packageId): array
     {
         // First, check if package is in correct status for handover time slots

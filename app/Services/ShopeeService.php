@@ -402,6 +402,20 @@ class ShopeeService
     }
 
     /**
+     * Courier tracking of an order: response.logistics_status (e.g.
+     * LOGISTICS_DELIVERY_FAILED) and response.tracking_info[] events.
+     */
+    public function getTrackingInfo($orderSn, ?string $packageNumber = null)
+    {
+        $params = ['order_sn' => $orderSn];
+        if ($packageNumber) {
+            $params['package_number'] = $packageNumber;
+        }
+
+        return $this->request('GET', '/api/v2/logistics/get_tracking_info', $params);
+    }
+
+    /**
      * The tracking number (nomor resi, same as the label barcode) or null when
      * Shopee has none yet (shipment not arranged) or the call fails.
      */
