@@ -38,7 +38,7 @@ class OrderController extends Controller
             'total_shipping' => $data->total_shipping,
             'total_amount' => $data->total_amount,
             'preparist_user_id' => $data->preparist_user_id,
-            'preparist_user' => $data->preparist_user,
+            'preparist_user' => $data->user ? ['id' => $data->user->id, 'name' => $data->user->name] : null,
             'customer_name' => $data->customer_name,
             'customer_phone' => $data->customer_phone,
             'customer_address' => $data->customer_address,
@@ -66,7 +66,7 @@ class OrderController extends Controller
         return $this->baseIndex(
             $request,
             Order::class,
-            [],
+            ['user:id,name'],
             ["marketplace_id", "order_sn", "awb_code", "status", "online_store_id", "service_type", "shipping_courier"],
             $this->structure(),
             function ($query) use ($request) {
@@ -128,7 +128,7 @@ class OrderController extends Controller
         return $this->baseShow(
             Order::class,
             $id,
-            ['order_items', 'marketplace'],
+            ['order_items', 'marketplace', 'user:id,name'],
             $this->structure()
         );
     }
