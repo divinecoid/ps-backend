@@ -11,12 +11,31 @@ class RoleController extends Controller
 {
     use CrudTrait;
 
+    private const PROTECTED_ROLES = ['Admin', 'Preparist', 'Checker'];
+
+    private function isProtected($role): bool
+    {
+        return $role && in_array(strtolower($role->name), array_map('strtolower', self::PROTECTED_ROLES), true);
+    }
+
+    private function protectedIds(array $ids): array
+    {
+        return Role::withTrashed()->whereIn('id', $ids)
+            ->whereIn('name', self::PROTECTED_ROLES)->pluck('id')->all();
+    }
+
+    private function protectedResponse()
+    {
+        return $this->errorResponse(403, 'Peran default (Admin, Preparist, Checker) tidak dapat dihapus atau diubah namanya.');
+    }
+
     private function structure()
     {
         return fn($data) => [
             'id' => $data->id,
             'name' => $data->name,
             'description' => $data->description,
+            'is_default' => $this->isProtected($data),
         ];
     }
 
@@ -67,6 +86,10 @@ class RoleController extends Controller
 
     public function update(Request $request, $id)
     {
+        $role = Role::withTrashed()->find($id);
+        if ($this->isProtected($role) && $request->has('name') && $request->input('name') !== $role->name) {
+            return $this->protectedResponse();
+        }
         return $this->baseUpdate(
             $request,
             Role::class,
@@ -81,6 +104,9 @@ class RoleController extends Controller
 
     public function destroy($id)
     {
+        if ($this->isProtected(Role::withTrashed()->find($id))) {
+            return $this->protectedResponse();
+        }
         return $this->baseDelete(
             Role::class,
             $id
@@ -94,14 +120,21 @@ class RoleController extends Controller
 
     public function multiDestroy(Request $request)
     {
+        $ids = $request->all();
+        if (!empty($this->protectedIds($ids))) {
+            return $this->protectedResponse();
+        }
         return $this->baseDelete(
             Role::class,
-            $request->all()
+            $ids
         );
     }
 
     public function forceDestroy($id)
     {
+        if ($this->isProtected(Role::withTrashed()->find($id))) {
+            return $this->protectedResponse();
+        }
         return $this->baseForceDelete(
             Role::class,
             $id
@@ -110,9 +143,13 @@ class RoleController extends Controller
 
     public function multiForceDestroy(Request $request)
     {
+        $ids = $request->all();
+        if (!empty($this->protectedIds($ids))) {
+            return $this->protectedResponse();
+        }
         return $this->baseForceDelete(
             Role::class,
-            $request->all()
+            $ids
         );
     }
 }
