@@ -444,6 +444,28 @@ class OrderController extends Controller
         ], 200);
     }
 
+    /** Admin sets (or clears, with a null user_id) the PIC of several orders at once. */
+    public function setPicBulk(Request $request)
+    {
+        $request->validate([
+            'order_ids' => 'required|array|min:1|max:500',
+            'order_ids.*' => 'required|uuid',
+            'user_id' => 'nullable|exists:users,id',
+        ]);
+
+        $count = Order::whereIn('id', $request->input('order_ids'))
+            ->update(['preparist_user_id' => $request->input('user_id')]);
+        $name = $request->filled('user_id')
+            ? \App\Models\MasterData\User::whereKey($request->input('user_id'))->value('name')
+            : null;
+
+        return response()->json([
+            'success' => true,
+            'message' => $name ? "PIC {$count} order diubah menjadi {$name}" : "PIC {$count} order dikosongkan",
+            'data' => ['updated' => $count],
+        ], 200);
+    }
+
     /**
      * Assign the order to the currently authenticated user (preparist)
      * 

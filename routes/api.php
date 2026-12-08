@@ -520,6 +520,7 @@ Route::prefix('sequence')->middleware('checkrole:admin')->group(function () {
 //Order PIC (admin only: choose who is responsible for an order)
 Route::prefix('order')->middleware(['checkrole:admin'])->group(function () {
     Route::get('/pic-options', [OrderController::class, 'picOptions']);
+    Route::patch('/pic', [OrderController::class, 'setPicBulk']);
     Route::patch('/{id}/pic', [OrderController::class, 'setPic']);
 });
 
