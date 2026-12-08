@@ -416,6 +416,34 @@ class OrderController extends Controller
         ], 200);
     }
 
+    /** Active users an admin can pick as the PIC of an order. */
+    public function picOptions()
+    {
+        return $this->successResponse(
+            \App\Models\MasterData\User::orderBy('name')->get(['id', 'name'])
+        );
+    }
+
+    /**
+     * Admin sets (or clears, with a null user_id) the PIC of an order.
+     * Only the responsible person changes; status and timestamps stay as they are.
+     */
+    public function setPic(Request $request, $id)
+    {
+        $request->validate(['user_id' => 'nullable|exists:users,id']);
+
+        $order = Order::findOrFail($id);
+        $order->preparist_user_id = $request->input('user_id');
+        $order->save();
+        $order->load('user:id,name');
+
+        return response()->json([
+            'success' => true,
+            'message' => $order->user ? "PIC diubah menjadi {$order->user->name}" : 'PIC dikosongkan',
+            'data' => $this->structure()($order),
+        ], 200);
+    }
+
     /**
      * Assign the order to the currently authenticated user (preparist)
      * 

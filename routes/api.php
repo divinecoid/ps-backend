@@ -517,6 +517,12 @@ Route::prefix('sequence')->middleware('checkrole:admin')->group(function () {
     Route::delete('{id}/force', [SequenceController::class, 'forceDestroy']);
 });
 
+//Order PIC (admin only: choose who is responsible for an order)
+Route::prefix('order')->middleware(['checkrole:admin'])->group(function () {
+    Route::get('/pic-options', [OrderController::class, 'picOptions']);
+    Route::patch('/{id}/pic', [OrderController::class, 'setPic']);
+});
+
 //Order (Pesanan Toko Online)
 Route::prefix('order')->middleware(['checkrole', 'acm:pesanan,read'])->group(function () {
     Route::get('/', [OrderController::class, 'index']);
