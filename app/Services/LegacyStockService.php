@@ -381,6 +381,16 @@ class LegacyStockService
         $this->removeStock($this->stockOf($products, $this->stockUnits($products)));
     }
 
+    /**
+     * Takes one piece of a deleted piece (P) barcode out of the big warehouse.
+     * A piece of a dozen has no stock of its own (the dozen barcode holds all
+     * 12), so this is what keeps the stock in step when a single piece goes.
+     */
+    public function releaseOnePiece(Product $product): void
+    {
+        $this->removeStock([$this->stockKey($product->model_id, $product->color_id, $product->size_id, (string) $product->series) => 1]);
+    }
+
     /** Puts the rows' stock back into the big warehouse (restore). */
     public function reclaim($products): void
     {

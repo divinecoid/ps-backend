@@ -93,6 +93,21 @@ class LegacyStockTest extends TestCase
         $this->assertSame(0, Product::whereNotNull('rack_id')->count());
     }
 
+    public function test_releasing_one_piece_of_a_dozen_takes_one_pc_and_leaves_other_barcodes(): void
+    {
+        $batch = $this->inputDozens(2);
+        $this->assertSame(24, $this->stock());
+
+        $piece = Product::where('stock_batch_id', $batch)->where('barcode', 'CMT|LAMA|LP|RED|M|P|24')->firstOrFail();
+        $this->service()->releaseOnePiece($piece);
+        $piece->delete();
+
+        $this->assertSame(23, $this->stock());
+        $this->assertSame(23, Product::where('stock_batch_id', $batch)->where('barcode', 'like', '%|P|%')->count());
+        $this->assertSame(2, Product::where('stock_batch_id', $batch)->where('barcode', 'like', '%|D|%')->count());
+        $this->assertTrue(Product::where('barcode', 'CMT|LAMA|LP|RED|M|P|1')->exists());
+    }
+
     public function test_small_warehouse_rack_is_refused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

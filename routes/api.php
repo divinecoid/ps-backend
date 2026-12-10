@@ -268,6 +268,7 @@ Route::prefix('product')->middleware(['checkrole:admin', 'acm:master_product,upd
 Route::prefix('product')->middleware(['checkrole:admin', 'acm:master_product,delete'])->group(function () {
     Route::delete('/', [ProductController::class, 'multiDestroy']);
     Route::delete('batch/{batchId}', [ProductController::class, 'destroyBatch']);
+    Route::post('batch/{batchId}/scan-delete', [ProductController::class, 'scanDeleteBatchItem']);
     Route::delete('{id}', [ProductController::class, 'destroy']);
 });
 Route::prefix('product')->middleware(['checkrole:admin', 'acm:master_product,force_delete'])->group(function () {

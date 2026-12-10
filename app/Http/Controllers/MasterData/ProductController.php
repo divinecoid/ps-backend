@@ -450,6 +450,39 @@ class ProductController extends Controller
         return $this->deleteLegacyProducts($products);
     }
 
+    /**
+     * Deletes one old-stock barcode of a batch by its scanned value, so a
+     * miscount can be corrected on the exact label instead of always the last
+     * number. A piece (P) takes one pc out of stock; a dozen (D) takes its
+     * 12 pieces with it.
+     */
+    public function scanDeleteBatchItem(Request $request, $batchId)
+    {
+        $data = $request->validate(['barcode' => ['required', 'string', 'max:255']]);
+        $product = Product::where('stock_batch_id', $batchId)->where('barcode', trim($data['barcode']))->first();
+        if (!$product) {
+            return $this->errorResponse(404, 'Barcode tidak ditemukan di batch ini (atau sudah dihapus).');
+        }
+
+        $stock = app(LegacyStockService::class);
+        if ($stock->group($product) === 'D') {
+            return $this->deleteLegacyProducts(collect([$product]));
+        }
+        if ($product->rack_id !== null) {
+            return $this->errorResponse(422, "Barcode {$product->barcode} sudah berada di rak gudang kecil (sudah dimutasi), tidak bisa dihapus.");
+        }
+
+        DB::transaction(function () use ($stock, $product) {
+            $stock->releaseOnePiece($product);
+            $product->delete();
+        });
+        $rows = collect([$product]);
+        $this->auditLegacy('DELETE', 'Menghapus stok lama via scan', $rows);
+        $this->refreshBatchPdfs($rows);
+
+        return $this->successResponse(1, 'Barcode dihapus, stok berkurang 1 pcs.');
+    }
+
     public function forceDestroy($id)
     {
         return $this->baseForceDelete(
