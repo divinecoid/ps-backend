@@ -25,6 +25,11 @@ x-app: &app
     # Login for /logs and /seed-product; both are disabled (404) while the password is empty.
     LOG_VIEWER_USER: ${LOG_VIEWER_USER:-admin}
     LOG_VIEWER_PASSWORD: ${LOG_VIEWER_PASSWORD:-}
+    # Order mirror (see config/marketplace.php). Prod: set MIRROR_TOKEN only.
+    # Test: set MIRROR_SOURCE_URL (https://ps-be.divine.co.id) + the same MIRROR_TOKEN.
+    MIRROR_SOURCE_URL: ${MIRROR_SOURCE_URL:-}
+    MIRROR_TOKEN: ${MIRROR_TOKEN:-}
+    MIRROR_MASK_PII: ${MIRROR_MASK_PII:-true}
     SESSION_DRIVER: database
     QUEUE_CONNECTION: database
     # Own queue name: any other worker on this database listens on "default" and

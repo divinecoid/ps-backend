@@ -357,6 +357,7 @@ class ShopeeService
      */
     public function shipOrder($orderSn, $pickupData)
     {
+        \App\Support\MarketplaceGuard::assertWritable('Shopee ship_order');
         $path = "/api/v2/logistics/ship_order";
         $pickup = ['address_id' => (int) $pickupData['address_id']];
         // Instant couriers may offer no time slot: they come once the order is arranged.
@@ -380,6 +381,7 @@ class ShopeeService
      */
     public function shipOrderDropoff($orderSn, $dropoffData)
     {
+        \App\Support\MarketplaceGuard::assertWritable('Shopee ship_order (dropoff)');
         $path = "/api/v2/logistics/ship_order";
         $data = [
             'order_sn' => $orderSn,
@@ -687,6 +689,7 @@ class ShopeeService
 
     public function refreshAccessToken()
     {
+        \App\Support\MarketplaceGuard::assertWritable('Shopee token refresh');
         $store = $this->getStore();
 
         $host = $store->marketplace->base_api_url;
@@ -764,6 +767,7 @@ class ShopeeService
 
     public function exchangeAuthCodeForToken(string $code, ?int $shopId = null): array
     {
+        \App\Support\MarketplaceGuard::assertWritable('Shopee token exchange');
         $store = $this->getStore();
 
         $host = $store->marketplace->base_api_url;

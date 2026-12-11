@@ -27,4 +27,23 @@ return [
         'refresh_token' => env('SHOPEE_REFRESH_TOKEN', ''),
         'redirect_url' => env('SHOPEE_REDIRECT_URL', ''),
     ],
+
+    /*
+     * Order mirror: one app (prod) talks to Shopee/TikTok and holds the tokens;
+     * the other (test) copies its orders instead. Marketplace tokens rotate on
+     * refresh, so two apps must never share them.
+     *
+     * Prod:  set MIRROR_TOKEN to enable GET /api/mirror/orders.
+     * Test:  set MIRROR_SOURCE_URL (prod base URL) and the same MIRROR_TOKEN.
+     *        Marketplace fetch/refresh jobs then stop and read-only mode turns on.
+     */
+    'mirror' => [
+        'source_url' => env('MIRROR_SOURCE_URL'),
+        'token' => env('MIRROR_TOKEN'),
+        // Customer name/phone/address are masked before they are stored on the mirror app.
+        'mask_pii' => env('MIRROR_MASK_PII', true),
+    ],
+
+    // Blocks every write to the marketplaces (arrange shipment, token refresh/exchange).
+    'read_only' => env('MARKETPLACE_READ_ONLY', !empty(env('MIRROR_SOURCE_URL'))),
 ];

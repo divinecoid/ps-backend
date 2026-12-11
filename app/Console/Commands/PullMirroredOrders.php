@@ -1,0 +1,160 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Enums\OrderStatus;
+use App\Models\MasterData\Marketplace;
+use App\Models\MasterData\OnlineStore;
+use App\Models\Transactions\Order;
+use App\Models\Transactions\OrderItem;
+use App\Support\PiiMask;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+/**
+ * Test app: copies Shopee/TikTok orders from the app that owns the marketplace
+ * tokens (prod) so the two never share or rotate tokens.
+ *
+ * New orders are created in full. Existing orders only get marketplace-side
+ * fields refreshed; their status is left alone (testers move orders through the
+ * warehouse flow locally) unless --sync-status is given.
+ */
+class PullMirroredOrders extends Command
+{
+    private const CURSOR_KEY = 'orders-mirror-cursor';
+
+    protected $signature = 'orders:mirror-pull
+        {--days=1 : Look back this many days on the first run, or with --reset}
+        {--reset : Ignore the saved cursor and start from --days ago}
+        {--sync-status : Also overwrite the status of orders that already exist here}';
+
+    protected $description = 'Copy marketplace orders from the source (prod) app';
+
+    public function handle(): int
+    {
+        $source = rtrim((string) config('marketplace.mirror.source_url'), '/');
+        $token = (string) config('marketplace.mirror.token');
+
+        if ($source === '' || $token === '') {
+            $this->error('Set MIRROR_SOURCE_URL and MIRROR_TOKEN first.');
+
+            return self::FAILURE;
+        }
+
+        $cursor = $this->option('reset') ? null : Cache::get(self::CURSOR_KEY);
+        $cursor ??= [
+            'since' => now()->subDays(max(1, (int) $this->option('days')))->format('Y-m-d H:i:s'),
+            'after_id' => '',
+        ];
+
+        $total = 0;
+
+        do {
+            $response = Http::withToken($token)->acceptJson()->timeout(60)->get($source . '/api/mirror/orders', [
+                'since' => $cursor['since'],
+                'after_id' => $cursor['after_id'],
+                'limit' => 100,
+            ]);
+
+            if (!$response->successful()) {
+                $this->error("Source answered HTTP {$response->status()}.");
+
+                return self::FAILURE;
+            }
+
+            $page = $response->json();
+
+            foreach ($page['data'] ?? [] as $payload) {
+                $this->upsert($payload, (bool) $this->option('sync-status'));
+                $total++;
+            }
+
+            // Saved per page so a failure later in the run does not repeat finished pages.
+            if (!empty($page['next'])) {
+                $cursor = $page['next'];
+                Cache::forever(self::CURSOR_KEY, $cursor);
+            }
+        } while (!empty($page['more']));
+
+        $this->info("Mirrored {$total} order(s).");
+
+        return self::SUCCESS;
+    }
+
+    private function upsert(array $p, bool $syncStatus): void
+    {
+        if (config('marketplace.mirror.mask_pii')) {
+            $p['customer_name'] = PiiMask::name($p['customer_name'] ?? null);
+            $p['customer_phone'] = PiiMask::phone($p['customer_phone'] ?? null);
+            $p['customer_address'] = PiiMask::address($p['customer_address'] ?? null);
+        }
+
+        $store = $this->resolveStore($p['store'] ?? null);
+        $incoming = OrderStatus::tryFrom((string) ($p['status'] ?? ''));
+
+        if (!$store || !$incoming) {
+            throw new RuntimeException("Order {$p['order_sn']} has no usable store or status.");
+        }
+
+        DB::transaction(function () use ($p, $store, $incoming, $syncStatus) {
+            $order = Order::where('order_sn', $p['order_sn'])->first();
+
+            $fields = collect($p)->only([
+                'awb_code', 'total_price', 'total_shipping', 'total_amount', 'customer_name', 'customer_phone',
+                'customer_address', 'item_count', 'unique_item_count', 'service_type', 'shipping_courier',
+                'delivery_option', 'ship_by_at', 'ordered_at',
+            ])->all();
+
+            if (!$order) {
+                // wait_courier means "scanned outbound"; that scan has not happened in this app.
+                $status = $incoming === OrderStatus::WAIT_COURIER ? OrderStatus::READY_TO_PICKUP : $incoming;
+
+                $order = Order::create($fields + [
+                    'order_sn' => $p['order_sn'],
+                    'status' => $status,
+                    'online_store_id' => $store->id,
+                    'marketplace_id' => $store->marketplace_id,
+                    'read_at' => now(),
+                ]);
+            } else {
+                // Fill gaps and refresh marketplace data, but never blank a local value.
+                $order->update(array_filter($fields, fn ($v) => $v !== null)
+                    + ($syncStatus ? ['status' => $incoming] : []));
+            }
+
+            foreach ($p['items'] ?? [] as $item) {
+                OrderItem::updateOrCreate(
+                    [
+                        'order_id' => $order->id,
+                        'order_item_id' => (string) $item['order_item_id'],
+                        'color' => $item['color'] ?? null,
+                        'size' => $item['size'] ?? null,
+                    ],
+                    collect($item)->only(['sku', 'item_name', 'price', 'discounted_price', 'quantity_purchased'])->all()
+                );
+            }
+        });
+    }
+
+    /** Same store_code as the source; created without credentials and inactive when missing. */
+    private function resolveStore(?array $s): ?OnlineStore
+    {
+        if (!$s || empty($s['store_code'])) {
+            return null;
+        }
+
+        $marketplaceData = $s['marketplace'] ?? null;
+        $marketplace = $marketplaceData ? Marketplace::firstOrCreate(
+            ['code' => $marketplaceData['code']],
+            collect($marketplaceData)->only(['name', 'alias', 'base_api_url'])->all()
+        ) : null;
+
+        return OnlineStore::withTrashed()->firstOrCreate(
+            ['store_code' => $s['store_code'], 'marketplace_id' => $marketplace?->id],
+            ['store_name' => $s['store_name'] ?? $s['store_code'], 'is_active' => false]
+        );
+    }
+}

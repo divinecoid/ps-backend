@@ -45,6 +45,9 @@ use App\Http\Controllers\Transaction\ManualOutboundController;
 use App\Http\Controllers\Transaction\OfflineSaleController;
 use App\Http\Controllers\PrintController;
 
+// Order mirror export for the test app (404 unless MIRROR_TOKEN is set; bearer-token protected)
+Route::get('/mirror/orders', [\App\Http\Controllers\Api\OrderMirrorController::class, 'index']);
+
 Route::post('/print/barcodes', [PrintController::class, 'barcodes'])->middleware('checkrole');
 
 //Auth

@@ -280,6 +280,7 @@ class TiktokShopService
 
     public function markPackageAsShipped(string $packageId, string $trackingNumber): array
     {
+        \App\Support\MarketplaceGuard::assertWritable('TikTok ship package');
         $shop = $this->getPrimaryShop();
         $accessToken = $this->getAccessToken();
 
@@ -302,6 +303,7 @@ class TiktokShopService
 
     public function shipPackage(string $packageId, array $payload): array
     {
+        \App\Support\MarketplaceGuard::assertWritable('TikTok ship package');
         $shop = $this->getPrimaryShop();
         $accessToken = $this->getAccessToken();
 
@@ -761,6 +763,7 @@ class TiktokShopService
 
 	private function exchangeAuthCode(): string
 	{
+		\App\Support\MarketplaceGuard::assertWritable('TikTok token exchange');
 		$params = [
 			'app_key'    => $this->getAppKey(),
 			'app_secret' => $this->getAppSecret(),
@@ -787,6 +790,7 @@ class TiktokShopService
 	}
     private function exchangeRefreshToken(): string
     {
+        \App\Support\MarketplaceGuard::assertWritable('TikTok token refresh');
         $params = [
             'app_key'       => $this->getAppKey(),
             'app_secret'    => $this->getAppSecret(),

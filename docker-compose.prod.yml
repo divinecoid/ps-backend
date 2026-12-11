@@ -27,6 +27,9 @@ x-app: &app
     # Login for /logs and /seed-product; both are disabled (404) while the password is empty.
     LOG_VIEWER_USER: ${LOG_VIEWER_USER:-admin}
     LOG_VIEWER_PASSWORD: ${LOG_VIEWER_PASSWORD:-}
+    MIRROR_SOURCE_URL: ${MIRROR_SOURCE_URL:-}
+    MIRROR_TOKEN: ${MIRROR_TOKEN:-}
+    MIRROR_MASK_PII: ${MIRROR_MASK_PII:-true}
     SESSION_DRIVER: database
     QUEUE_CONNECTION: database
     # Must exceed the longest job timeout (GenerateBarcodePdfJob = 900s) or a slow PDF job gets re-queued mid-run.
