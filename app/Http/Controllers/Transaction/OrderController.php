@@ -182,8 +182,13 @@ class OrderController extends Controller
 
         return $this->successResponse([
             'marketplaces' => Marketplace::withTrashed()->whereIn('id', $used('marketplace_id'))->orderBy('name')->get(['id', 'name']),
-            'online_stores' => OnlineStore::withTrashed()->whereIn('id', $used('online_store_id'))->orderBy('store_name')->get(['id', 'store_name'])
-                ->map(fn($store) => ['id' => $store->id, 'name' => $store->store_name]),
+            // The same shop name exists once per marketplace, so the marketplace is part of the label.
+            'online_stores' => OnlineStore::withTrashed()->with(['marketplace' => fn($q) => $q->withTrashed()])
+                ->whereIn('id', $used('online_store_id'))->orderBy('store_name')->get(['id', 'store_name', 'marketplace_id'])
+                ->map(fn($store) => [
+                    'id' => $store->id,
+                    'name' => $store->marketplace ? "{$store->store_name} ({$store->marketplace->name})" : $store->store_name,
+                ]),
             'couriers' => Order::whereNotNull('shipping_courier')->distinct()->orderBy('shipping_courier')->pluck('shipping_courier'),
             'pics' => User::withTrashed()->whereIn('id', $used('preparist_user_id'))->orderBy('name')->get(['id', 'name']),
         ]);
