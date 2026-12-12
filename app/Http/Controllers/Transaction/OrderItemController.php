@@ -40,11 +40,23 @@ class OrderItemController extends Controller
             ], 404);
         }
 
-        // Check if order status is ready_to_ship
-        if ($order->status->value !== 'ready_to_ship' && $order->status->value !== 'ready_to_pickup') {
+        // The mobile app shows this message as is; on success it assumes anything
+        // but ready_to_pickup was already prepared, so every refusal must happen here.
+        $refusal = match (true) {
+            in_array($order->status, [OrderStatus::CANCELLED, OrderStatus::RETURNED], true) =>
+                "Order dengan status '{$order->status->value}' tidak bisa disiapkan.",
+            (bool) $order->is_outbounded => 'Resi ini sudah disiapkan sebelumnya',
+            $order->status === OrderStatus::READY_TO_SHIP =>
+                'Pengiriman order ini belum diatur. Atur dulu di menu Pesanan.',
+            $order->status !== OrderStatus::READY_TO_PICKUP =>
+                "Order dengan status '{$order->status->value}' tidak bisa disiapkan.",
+            default => null,
+        };
+
+        if ($refusal !== null) {
             return response()->json([
                 'success' => false,
-                'message' => "Order dengan status '{$order->status->value}' tidak valid. Hanya order dengan status 'ready_to_ship' yang dapat diproses.",
+                'message' => $refusal,
                 'current_status' => $order->status->value
             ], 400);
         }
