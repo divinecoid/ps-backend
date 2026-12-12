@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Transaction;
 use App\Http\Controllers\Controller;
 use App\Http\Traits\CrudTrait;
 use App\Http\Traits\MarketplaceApiTrait;
+use App\Models\MasterData\Marketplace;
+use App\Models\MasterData\OnlineStore;
+use App\Models\MasterData\User;
 use App\Models\Transactions\Order;
 use App\Models\Transactions\OrderItem;
 use App\Support\ShippingClassifier;
@@ -79,6 +82,8 @@ class OrderController extends Controller
                     }
                 }
 
+                $this->applyColumnFilters($query, $request);
+
                 // A column the user sorts by wins over the default order.
                 if ($request->filled('sort')) {
                     return;
@@ -112,6 +117,76 @@ class OrderController extends Controller
             },
             null
         );
+    }
+
+    /**
+     * Filters chosen in the table's column headers. Lists arrive comma separated
+     * (couriers with "|", their names are free text) and match any of the values.
+     */
+    private function applyColumnFilters($query, Request $request): void
+    {
+        $list = fn(string $key, string $separator = ',') => array_values(array_filter(
+            explode($separator, (string) $request->input($key, '')),
+            fn($value) => $value !== ''
+        ));
+
+        foreach ([
+            'statuses' => ['trx_orders.status', ','],
+            'marketplace_ids' => ['trx_orders.marketplace_id', ','],
+            'online_store_ids' => ['trx_orders.online_store_id', ','],
+            'service_types' => ['trx_orders.service_type', ','],
+            'couriers' => ['trx_orders.shipping_courier', '|'],
+        ] as $key => [$column, $separator]) {
+            if ($values = $list($key, $separator)) {
+                $query->whereIn($column, $values);
+            }
+        }
+
+        // "none" stands for orders nobody is responsible for yet.
+        if ($pics = $list('pic_ids')) {
+            $query->where(function ($q) use ($pics) {
+                $q->whereIn('trx_orders.preparist_user_id', array_diff($pics, ['none']));
+                if (in_array('none', $pics, true)) {
+                    $q->orWhereNull('trx_orders.preparist_user_id');
+                }
+            });
+        }
+
+        foreach (['order_sn_like' => 'trx_orders.order_sn', 'awb_like' => 'trx_orders.awb_code'] as $key => $column) {
+            if ($request->filled($key)) {
+                $query->where($column, 'LIKE', '%' . addcslashes(trim($request->input($key)), '%_\\') . '%');
+            }
+        }
+
+        foreach (['items' => 'trx_orders.item_count', 'unique_items' => 'trx_orders.unique_item_count'] as $key => $column) {
+            if ($request->filled("{$key}_min")) {
+                $query->where($column, '>=', (int) $request->input("{$key}_min"));
+            }
+            if ($request->filled("{$key}_max")) {
+                $query->where($column, '<=', (int) $request->input("{$key}_max"));
+            }
+        }
+
+        foreach (['outbounded' => 'trx_orders.is_outbounded', 'label_printed' => 'trx_orders.is_label_printed'] as $key => $column) {
+            if (in_array($request->input($key), ['0', '1'], true)) {
+                // Rows from before these flags existed hold NULL, shown as "Belum".
+                $query->whereRaw("COALESCE({$column}, 0) = ?", [(int) $request->input($key)]);
+            }
+        }
+    }
+
+    /** The values that actually occur on orders, for the column filters. */
+    public function filterOptions()
+    {
+        $used = fn(string $column) => Order::whereNotNull($column)->distinct()->pluck($column);
+
+        return $this->successResponse([
+            'marketplaces' => Marketplace::withTrashed()->whereIn('id', $used('marketplace_id'))->orderBy('name')->get(['id', 'name']),
+            'online_stores' => OnlineStore::withTrashed()->whereIn('id', $used('online_store_id'))->orderBy('store_name')->get(['id', 'store_name'])
+                ->map(fn($store) => ['id' => $store->id, 'name' => $store->store_name]),
+            'couriers' => Order::whereNotNull('shipping_courier')->distinct()->orderBy('shipping_courier')->pluck('shipping_courier'),
+            'pics' => User::withTrashed()->whereIn('id', $used('preparist_user_id'))->orderBy('name')->get(['id', 'name']),
+        ]);
     }
 
     /** Couriers that appear on orders, for the list filter. */

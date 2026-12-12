@@ -532,6 +532,7 @@ Route::prefix('order')->middleware(['checkrole:admin'])->group(function () {
 Route::prefix('order')->middleware(['checkrole', 'acm:pesanan,read'])->group(function () {
     Route::get('/', [OrderController::class, 'index']);
     Route::get('/couriers', [OrderController::class, 'couriers']);
+    Route::get('/filter-options', [OrderController::class, 'filterOptions']);
     Route::get('/{id}', [OrderController::class, 'show']);
     Route::get('/lazada/{id}', [OrderController::class, 'getLazadaOrder']);
     Route::get('/tiktokshop/{id}', [OrderController::class, 'getTiktokShopOrder']);

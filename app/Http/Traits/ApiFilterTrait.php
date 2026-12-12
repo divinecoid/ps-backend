@@ -44,19 +44,15 @@ trait ApiFilterTrait
                         $model = $query->getModel();
                         $relation = $model->{$relationName}();
                         if ($relation instanceof BelongsTo) {
-                            $parentTable = $model->getTable();
-                            $relatedTable = $relation->getRelated()->getTable();
-
-                            $query->leftJoin(
-                                $relatedTable,
-                                $relation->getQualifiedForeignKeyName(),
-                                '=',
-                                $relation->getQualifiedOwnerKeyName()
+                            // A subquery, not a join: the joined table repeats column names
+                            // such as marketplace_id and made filtered sorts fail as ambiguous.
+                            $query->orderBy(
+                                $relation->getRelated()->newQueryWithoutScopes()
+                                    ->select($relationColumn)
+                                    ->whereColumn($relation->getQualifiedOwnerKeyName(), $relation->getQualifiedForeignKeyName())
+                                    ->limit(1),
+                                $order
                             );
-
-                            $query->orderBy("$relatedTable.$relationColumn", $order)
-                                ->select("$parentTable.*");
-
                         }
 
                     } else {
@@ -64,6 +60,8 @@ trait ApiFilterTrait
                     }
                 }
             }
+            // Equal values keep one order, so rows don't repeat or vanish between pages.
+            $query->orderBy($query->getModel()->getQualifiedKeyName());
         } elseif ($request->filled('sort_by')) {
             $sortBy = $request->input('sort_by');
             $order = $request->input('order', 'asc');
