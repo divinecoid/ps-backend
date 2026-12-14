@@ -425,6 +425,11 @@ class OrderController extends Controller
                         'barcode' => $barcode,
                         'deleted_at' => $product->deleted_at
                     ];
+                } elseif (!$product->isInSmallWarehouse()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Barang belum ada di rak Gudang Kecil. Mutasi dulu, baru scan outbound: $barcode"
+                    ], 422);
                 } else {
                     $productsForItem[] = $product;
                 }

@@ -52,6 +52,20 @@ class Product extends Model
         return $this->belongsTo(Rack::class, 'rack_id');
     }
 
+    /**
+     * Online orders are packed from the small warehouse only. A piece that is
+     * still in the big warehouse has no small rack, so taking it would leave
+     * both stock counts wrong until it is moved through Mutasi.
+     */
+    public function isInSmallWarehouse(): bool
+    {
+        return $this->rack_id !== null
+            && Rack::withTrashed()
+                ->whereKey($this->rack_id)
+                ->whereHas('warehouse', fn($q) => $q->withTrashed()->where('type', 'KECIL'))
+                ->exists();
+    }
+
     public function cost()
     {
         return $this->hasOne(ProductCost::class, 'product_id');

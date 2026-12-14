@@ -202,6 +202,13 @@ class OrderItemController extends Controller
             ], 400);
         }
 
+        if (!$product->isInSmallWarehouse()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Barang ini belum ada di rak Gudang Kecil. Mutasi dulu, baru scan outbound.'
+            ], 400);
+        }
+
         // Return product details
         return response()->json([
             'success' => true,

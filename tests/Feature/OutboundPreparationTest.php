@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Transaction\OrderController;
+use App\Http\Controllers\Transaction\OrderItemController;
 use App\Models\MasterData\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,10 +30,15 @@ class OutboundPreparationTest extends TestCase
         $table('trx_order_items', ['order_id', 'product_id', 'item_prepared_at']);
         $table('mdx_products', ['barcode', 'model_id', 'color_id', 'size_id', 'rack_id', 'series', 'stock_batch_id']);
 
+        $table('mdx_racks', ['warehouse_id']);
+        $table('mdx_warehouses', ['type']);
+
+        DB::table('mdx_warehouses')->insert([['id' => 'small', 'type' => 'KECIL'], ['id' => 'big', 'type' => 'BESAR']]);
+        DB::table('mdx_racks')->insert([['id' => 'rs', 'warehouse_id' => 'small'], ['id' => 'rb', 'warehouse_id' => 'big']]);
         DB::table('trx_orders')->insert(['id' => 'o', 'status' => 'ready_to_pickup']);
         DB::table('trx_order_items')->insert([['id' => 'i1', 'order_id' => 'o'], ['id' => 'i2', 'order_id' => 'o']]);
         foreach (['A', 'B', 'C'] as $barcode) {
-            DB::table('mdx_products')->insert(['id' => "p$barcode", 'barcode' => $barcode]);
+            DB::table('mdx_products')->insert(['id' => "p$barcode", 'barcode' => $barcode, 'rack_id' => 'rs']);
         }
 
         $user = new User();
@@ -100,5 +106,31 @@ class OutboundPreparationTest extends TestCase
         $this->assertSame(404, $this->submit(['i1' => ['A'], 'i2' => ['ngawur']])[0]);
         $this->assertSame(['A', 'B', 'C'], $this->stock());
         $this->assertNull(DB::table('trx_orders')->value('is_outbounded'));
+    }
+
+    public function test_a_piece_still_in_the_big_warehouse_cannot_be_prepared(): void
+    {
+        foreach ([null, 'rb'] as $rack) {
+            DB::table('mdx_products')->where('barcode', 'B')->update(['rack_id' => $rack]);
+
+            $this->assertSame(422, $this->submit(['i1' => ['A'], 'i2' => ['B']])[0]);
+            $this->assertSame(['A', 'B', 'C'], $this->stock());
+            $this->assertNull(DB::table('trx_orders')->value('is_outbounded'));
+        }
+    }
+
+    public function test_the_scan_is_refused_until_the_piece_is_in_a_small_rack(): void
+    {
+        $barcode = 'CMT|1|SKU|Hitam|L|P|1';
+        DB::table('mdx_products')->insert(['id' => 'p', 'barcode' => $barcode]);
+        $scan = fn() => app(OrderItemController::class)
+            ->validateProductBarcode(Request::create('/', 'POST', ['barcode' => $barcode]));
+
+        $this->assertSame(400, $scan()->getStatusCode());
+        $this->assertStringContainsString('Mutasi dulu', $scan()->getData(true)['message']);
+
+        DB::table('mdx_products')->where('id', 'p')->update(['rack_id' => 'rs']);
+
+        $this->assertSame(200, $scan()->getStatusCode());
     }
 }
