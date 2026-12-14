@@ -18,9 +18,10 @@ use RuntimeException;
  * Test app: copies Shopee/TikTok orders from the app that owns the marketplace
  * tokens (prod) so the two never share or rotate tokens.
  *
- * New orders are created in full. Existing orders only get marketplace-side
- * fields refreshed; their status is left alone (testers move orders through the
- * warehouse flow locally) unless --sync-status is given.
+ * New orders are created in full. Existing orders get marketplace-side fields
+ * refreshed. Their status only moves forward while shipment is not yet arranged
+ * here (this app cannot arrange it itself); after that, testers move orders
+ * through the warehouse flow locally, unless --sync-status is given.
  */
 class PullMirroredOrders extends Command
 {
@@ -100,6 +101,9 @@ class PullMirroredOrders extends Command
         }
 
         DB::transaction(function () use ($p, $store, $incoming, $syncStatus) {
+            // wait_courier means "scanned outbound"; that scan has not happened in this app.
+            $unscanned = $incoming === OrderStatus::WAIT_COURIER ? OrderStatus::READY_TO_PICKUP : $incoming;
+
             $order = Order::where('order_sn', $p['order_sn'])->first();
 
             $fields = collect($p)->only([
@@ -109,20 +113,19 @@ class PullMirroredOrders extends Command
             ])->all();
 
             if (!$order) {
-                // wait_courier means "scanned outbound"; that scan has not happened in this app.
-                $status = $incoming === OrderStatus::WAIT_COURIER ? OrderStatus::READY_TO_PICKUP : $incoming;
-
                 $order = Order::create($fields + [
                     'order_sn' => $p['order_sn'],
-                    'status' => $status,
+                    'status' => $unscanned,
                     'online_store_id' => $store->id,
                     'marketplace_id' => $store->marketplace_id,
                     'read_at' => now(),
                 ]);
             } else {
                 // Fill gaps and refresh marketplace data, but never blank a local value.
+                $status = $syncStatus ? $incoming : $this->advancedStatus($order->status, $unscanned);
+
                 $order->update(array_filter($fields, fn ($v) => $v !== null)
-                    + ($syncStatus ? ['status' => $incoming] : []));
+                    + ($status ? ['status' => $status] : []));
             }
 
             foreach ($p['items'] ?? [] as $item) {
@@ -137,6 +140,18 @@ class PullMirroredOrders extends Command
                 );
             }
         });
+    }
+
+    /** The status an unarranged local order should move to, or null to keep the local one. */
+    private function advancedStatus(OrderStatus $local, OrderStatus $source): ?OrderStatus
+    {
+        $behind = match ($local) {
+            OrderStatus::PENDING => [OrderStatus::PENDING],
+            OrderStatus::READY_TO_SHIP, OrderStatus::RETRY_SHIP => [OrderStatus::PENDING, OrderStatus::READ, OrderStatus::READY_TO_SHIP, OrderStatus::RETRY_SHIP],
+            default => null,
+        };
+
+        return $behind === null || in_array($source, $behind, true) ? null : $source;
     }
 
     /** Same store_code as the source; created without credentials and inactive when missing. */

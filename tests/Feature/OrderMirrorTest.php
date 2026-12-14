@@ -193,6 +193,34 @@ class OrderMirrorTest extends TestCase
         $this->assertCount(1, $local->order_items, 'items are matched, not duplicated');
     }
 
+    public function test_pull_moves_an_unarranged_order_forward_only(): void
+    {
+        config(['marketplace.mirror.source_url' => 'https://prod.test', 'marketplace.mirror.token' => 't']);
+        // [local, source, expected]
+        $cases = [
+            ['ready_to_ship', 'ready_to_pickup', 'ready_to_pickup'],
+            ['ready_to_ship', 'wait_courier', 'ready_to_pickup'],
+            ['ready_to_ship', 'cancelled', 'cancelled'],
+            ['retry_ship', 'ready_to_pickup', 'ready_to_pickup'],
+            ['pending', 'ready_to_ship', 'ready_to_ship'],
+            ['ready_to_ship', 'pending', 'ready_to_ship'],
+            ['ready_to_pickup', 'ready_to_ship', 'ready_to_pickup'],
+            ['wait_courier', 'ready_to_pickup', 'wait_courier'],
+        ];
+        $page = [];
+        foreach ($cases as $i => [$local, $source]) {
+            $this->seedOrder("F$i", $local);
+            $page[] = $this->payload("F$i", $source);
+        }
+        Http::fake(['prod.test/*' => Http::response(['data' => $page, 'more' => false, 'next' => null])]);
+
+        $this->artisan('orders:mirror-pull', ['--reset' => true])->assertSuccessful();
+
+        foreach ($cases as $i => [$local, $source, $expected]) {
+            $this->assertSame($expected, Order::where('order_sn', "F$i")->firstOrFail()->status->value, "$local <- $source");
+        }
+    }
+
     public function test_read_only_mode_blocks_shipping_and_token_rotation(): void
     {
         config(['marketplace.read_only' => true]);
