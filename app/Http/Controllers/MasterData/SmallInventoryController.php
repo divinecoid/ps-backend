@@ -66,13 +66,30 @@ class SmallInventoryController extends Controller
         ];
     }
 
-    /** Filter model_id / color_id: hanya rak yang berisi produk dengan model/warna tersebut. */
-    private function applyProductFilters(Builder $query, Request $request): void
+    /**
+     * Rak Gudang Kecil tetap tampil walau stoknya habis (Jumlah Produk 0),
+     * supaya jejaknya tidak hilang.
+     */
+    private function listQuery(Builder $query, Request $request): void
     {
+        $query->withCount('product')
+            ->where(fn($q) => $q->has('product')
+                ->orWhereHas('warehouse', fn($w) => $w->where('type', 'KECIL')));
+
+        // Filter model_id / color_id: rak berisi dicocokkan dengan isinya; rak
+        // kosong dengan pengaturan rak atau barang yang pernah ada di situ.
         foreach (['model_id', 'color_id'] as $column) {
-            if ($request->filled($column)) {
-                $query->whereHas('product', fn($q) => $q->where($column, $request->input($column)));
+            if (!$request->filled($column)) {
+                continue;
             }
+            $value = $request->input($column);
+            $query->where(fn($q) => $q
+                ->whereHas('product', fn($p) => $p->where($column, $value))
+                ->orWhere(fn($empty) => $empty
+                    ->doesntHave('product')
+                    ->where(fn($trace) => $trace
+                        ->where($column, $value)
+                        ->orWhereHas('product', fn($p) => $p->withTrashed()->where($column, $value)))));
         }
     }
 
@@ -84,10 +101,7 @@ class SmallInventoryController extends Controller
             ['product', 'size', 'color'],
             ['id', 'code', 'name'],
             $this->overviewStructure(),
-            function (Builder $query) use ($request) {
-                $query->withCount('product')->has('product');
-                $this->applyProductFilters($query, $request);
-            }
+            fn(Builder $query) => $this->listQuery($query, $request)
         );
     }
 
@@ -99,10 +113,7 @@ class SmallInventoryController extends Controller
             ['product', 'size', 'color'],
             ['id', 'code', 'name'],
             $this->overviewStructure(),
-            function (Builder $query) use ($request) {
-                $query->withCount('product')->has('product');
-                $this->applyProductFilters($query, $request);
-            }
+            fn(Builder $query) => $this->listQuery($query, $request)
         );
     }
     public function show($id)
