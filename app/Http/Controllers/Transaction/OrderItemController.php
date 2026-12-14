@@ -183,7 +183,7 @@ class OrderItemController extends Controller
         }
 
         // Find product by barcode
-        $product = \App\Models\MasterData\Product::where('barcode', $barcode)->first();
+        $product = \App\Models\MasterData\Product::pickForOutbound($barcode);
 
         // Check if product exists
         if (!$product) {

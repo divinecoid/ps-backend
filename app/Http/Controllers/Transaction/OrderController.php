@@ -410,7 +410,7 @@ class OrderController extends Controller
                 }
                 $seenBarcodes[$barcode] = true;
 
-                $product = \App\Models\MasterData\Product::withTrashed()->where('barcode', $barcode)->lockForUpdate()->first();
+                $product = \App\Models\MasterData\Product::pickForOutbound($barcode, lock: true);
 
                 if (!$product) {
                     return response()->json([

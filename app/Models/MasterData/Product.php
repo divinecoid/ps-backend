@@ -66,6 +66,24 @@ class Product extends Model
                 ->exists();
     }
 
+    /**
+     * Old-stock batches can share barcodes, so one printed label may match
+     * several rows. Take the one that is in stock in the small warehouse,
+     * otherwise any that is still in stock.
+     */
+    public static function pickForOutbound(string $barcode, bool $lock = false): ?self
+    {
+        $rows = static::withTrashed()->where('barcode', $barcode)
+            ->when($lock, fn($q) => $q->lockForUpdate())
+            ->orderBy('created_at')->orderBy('id')
+            ->get();
+        $inStock = $rows->reject->trashed();
+
+        return $inStock->first(fn(self $p) => $p->isInSmallWarehouse())
+            ?? $inStock->first()
+            ?? $rows->first();
+    }
+
     public function cost()
     {
         return $this->hasOne(ProductCost::class, 'product_id');

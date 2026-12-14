@@ -133,4 +133,17 @@ class OutboundPreparationTest extends TestCase
 
         $this->assertSame(200, $scan()->getStatusCode());
     }
+
+    public function test_among_rows_sharing_a_barcode_the_one_in_a_small_rack_is_taken(): void
+    {
+        DB::table('mdx_products')->insert([
+            ['id' => 'a-used', 'barcode' => 'D', 'rack_id' => null, 'deleted_at' => now()],
+            ['id' => 'b-big', 'barcode' => 'D', 'rack_id' => null, 'deleted_at' => null],
+            ['id' => 'c-small', 'barcode' => 'D', 'rack_id' => 'rs', 'deleted_at' => null],
+        ]);
+
+        $this->assertSame(200, $this->submit(['i1' => ['D']])[0]);
+        $this->assertSame('c-small', DB::table('trx_order_items')->where('id', 'i1')->value('product_id'));
+        $this->assertNull(DB::table('mdx_products')->where('id', 'b-big')->value('deleted_at'));
+    }
 }
