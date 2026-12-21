@@ -115,7 +115,7 @@ class InventoryController extends Controller
      */
     public function summary(Request $request, LargeStockService $stock)
     {
-        $models = $stock->matrix($request->input('model_id'));
+        $models = $stock->matrix($request->input('model_id'), true);
 
         if ($search = trim((string) $request->input('search', ''))) {
             $models = $models->filter(fn($m) => stripos($m['model_name'], $search) !== false

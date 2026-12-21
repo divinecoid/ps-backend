@@ -46,6 +46,38 @@ class LargeStockService
             ->get();
     }
 
+    /**
+     * Barang yang belum masuk gudang besar, per model + warna + ukuran (pcs):
+     *  - cmt: sudah diminta ke CMT tapi belum diterima (req - rec - rec_bs)
+     *  - cut: hasil potong yang sudah diterima tapi belum dibagi ke CMT (avl_qty)
+     * Warna diambil dari kain pertama pada pemotongan (sama seperti saat membuat permintaan CMT).
+     */
+    private function pipelineRows(?string $modelId = null): Collection
+    {
+        $cuttingColor = DB::table('trx_fabric_cutting_fabrics as ff')
+            ->join('mdx_clothes as cl', 'cl.id', '=', 'ff.fabric_id')
+            ->selectRaw('ff.fabric_cutting_id, SUBSTRING_INDEX(GROUP_CONCAT(cl.color_id ORDER BY ff.created_at, ff.id), \',\', 1) as color_id')
+            ->groupBy('ff.fabric_cutting_id');
+
+        $cmt = DB::table('trx_request_details as rd')
+            ->joinSub($cuttingColor, 'cc', 'cc.fabric_cutting_id', '=', 'rd.cloth_id')
+            ->when($modelId, fn($q) => $q->where('rd.model_id', $modelId))
+            ->groupBy('rd.model_id', 'cc.color_id', 'rd.size_id')
+            ->selectRaw('rd.model_id, cc.color_id, rd.size_id,
+                SUM(GREATEST(rd.req_qty - rd.rec_qty - rd.rec_bs_qty, 0)) as qty')
+            ->get()->map(fn($r) => (object) (['type' => 'cmt'] + (array) $r));
+
+        $cut = DB::table('trx_fabric_cutting_details as cd')
+            ->joinSub($cuttingColor, 'cc', 'cc.fabric_cutting_id', '=', 'cd.fabric_cutting_id')
+            ->where('cd.avl_qty', '>', 0)
+            ->when($modelId, fn($q) => $q->where('cd.model_id', $modelId))
+            ->groupBy('cd.model_id', 'cc.color_id', 'cd.size_id')
+            ->selectRaw('cd.model_id, cc.color_id, cd.size_id, SUM(cd.avl_qty) as qty')
+            ->get()->map(fn($r) => (object) (['type' => 'cut'] + (array) $r));
+
+        return $cmt->concat($cut)->filter(fn($r) => (int) $r->qty > 0)->values();
+    }
+
     private function cell($row): array
     {
         $threshold = self::thresholdPieces($row->low_stock_dozen);
@@ -63,19 +95,68 @@ class LargeStockService
     }
 
     /**
-     * model → colors → sizes, with totals and low-stock flags at both levels.
+     * Gabungkan baris stok dengan CMT/potongan: kombinasi yang hanya ada di CMT atau
+     * potongan (stok gudang 0) tetap muncul supaya tidak dikira belum pernah dibuat.
      */
-    public function matrix(?string $modelId = null): Collection
+    private function rowsWithPipeline(?string $modelId): Collection
     {
-        return $this->rows($modelId)->groupBy('model_id')->map(function ($modelRows) {
+        $rows = $this->rows($modelId)->map(function ($r) {
+            $r->cmt = 0;
+            $r->cut = 0;
+            return $r;
+        });
+        $pipeline = $this->pipelineRows($modelId);
+        if ($pipeline->isEmpty()) {
+            return $rows;
+        }
+
+        $key = fn($r) => "{$r->model_id}|{$r->color_id}|{$r->size_id}";
+        $byKey = $rows->keyBy($key);
+
+        $models = DB::table('mdx_models')->whereIn('id', $pipeline->pluck('model_id')->unique())->get(['id', 'name', 'sku'])->keyBy('id');
+        $colors = DB::table('mdx_colors')->whereIn('id', $pipeline->pluck('color_id')->unique())->get(['id', 'name', 'code', 'low_stock_dozen'])->keyBy('id');
+        $sizes = DB::table('mdx_sizes')->whereIn('id', $pipeline->pluck('size_id')->unique())->get(['id', 'name', 'code'])->keyBy('id');
+
+        foreach ($pipeline as $p) {
+            $k = $key($p);
+            if (!$byKey->has($k)) {
+                $m = $models[$p->model_id] ?? null;
+                $c = $colors[$p->color_id] ?? null;
+                $z = $sizes[$p->size_id] ?? null;
+                if (!$m || !$c || !$z) {
+                    continue;
+                }
+                $byKey[$k] = (object) [
+                    'model_id' => $p->model_id, 'model_name' => $m->name, 'model_sku' => $m->sku,
+                    'color_id' => $p->color_id, 'color_name' => $c->name, 'color_code' => $c->code,
+                    'low_stock_dozen' => $c->low_stock_dozen,
+                    'size_id' => $p->size_id, 'size_name' => $z->name, 'size_code' => $z->code,
+                    'quantity' => 0, 'cmt' => 0, 'cut' => 0,
+                ];
+            }
+            $byKey[$k]->{$p->type} += (int) $p->qty;
+        }
+
+        return $byKey->values()->sortBy([['model_name', 'asc'], ['color_name', 'asc'], ['size_name', 'asc']])->values();
+    }
+
+    /**
+     * model → colors → sizes, with totals and low-stock flags at both levels.
+     * Dengan $withPipeline, tiap ukuran/warna/model juga membawa jumlah di CMT dan potongan.
+     */
+    public function matrix(?string $modelId = null, bool $withPipeline = false): Collection
+    {
+        $source = $withPipeline ? $this->rowsWithPipeline($modelId) : $this->rows($modelId);
+
+        return $source->groupBy('model_id')->map(function ($modelRows) use ($withPipeline) {
             $first = $modelRows->first();
 
-            $colors = $modelRows->groupBy('color_id')->map(function ($colorRows) {
+            $colors = $modelRows->groupBy('color_id')->map(function ($colorRows) use ($withPipeline) {
                 $c = $colorRows->first();
                 $threshold = self::thresholdPieces($c->low_stock_dozen);
                 $total = (int) $colorRows->sum('quantity');
 
-                return [
+                $color = [
                     'color_id' => $c->color_id,
                     'color_name' => $c->color_name,
                     'threshold_dozen' => (int) $c->low_stock_dozen,
@@ -83,13 +164,20 @@ class LargeStockService
                     'total_dozen' => intdiv($total, self::DOZEN),
                     'threshold' => $threshold,
                     'is_low' => $total <= $threshold,
-                    'sizes' => $colorRows->map(fn($r) => $this->cell($r))->values(),
+                    'sizes' => $colorRows->map(function ($r) use ($withPipeline) {
+                        $cell = $this->cell($r);
+                        return $withPipeline ? $cell + $this->pipelineCell((int) $r->cmt, (int) $r->cut) : $cell;
+                    })->values(),
                 ];
+
+                return $withPipeline
+                    ? $color + $this->pipelineCell((int) $colorRows->sum('cmt'), (int) $colorRows->sum('cut'))
+                    : $color;
             })->values();
 
             $total = (int) $colors->sum('total');
 
-            return [
+            $model = [
                 'model_id' => $first->model_id,
                 'model_name' => $first->model_name,
                 'model_sku' => $first->model_sku,
@@ -99,7 +187,19 @@ class LargeStockService
                     + $colors->sum(fn($c) => collect($c['sizes'])->where('is_low', true)->count()),
                 'colors' => $colors,
             ];
+
+            return $withPipeline
+                ? $model + $this->pipelineCell((int) $colors->sum('cmt'), (int) $colors->sum('cut'))
+                : $model;
         })->values();
+    }
+
+    private function pipelineCell(int $cmt, int $cut): array
+    {
+        return [
+            'cmt' => $cmt,
+            'cut' => $cut,
+        ];
     }
 
     /**
