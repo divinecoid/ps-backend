@@ -24,13 +24,22 @@ class OrderItemController extends Controller
 
         $awbCode = trim($request->input('awb_code'));
 
-        // Find order by AWB code; fall back to order_sn for labels whose barcode is the order number
-        $order = Order::where('awb_code', $awbCode)
-            ->with(['marketplace', 'online_store'])
-            ->first()
-            ?? Order::where('order_sn', $awbCode)
+        // Find order by AWB code; fall back to order_sn for labels whose barcode is the order number.
+        // Some labels carry a combined barcode such as "XXXX(QIY)(SPXID...)", and the
+        // scanner sends the longest code it sees, so try each part of the scan as well.
+        $order = null;
+        foreach (self::scanCandidates($awbCode) as $candidate) {
+            $order = Order::where('awb_code', $candidate)
                 ->with(['marketplace', 'online_store'])
-                ->first();
+                ->first()
+                ?? Order::where('order_sn', $candidate)
+                    ->with(['marketplace', 'online_store'])
+                    ->first();
+
+            if ($order) {
+                break;
+            }
+        }
 
         // Check if order exists
         if (!$order) {
@@ -93,6 +102,32 @@ class OrderItemController extends Controller
                 ]
             ]
         ], 200);
+    }
+
+    /**
+     * The scanned value first, then (only if it holds separators) its parts:
+     * the part that looks like a courier tracking number comes first, the rest
+     * longest first. Parts shorter than 8 characters are ignored.
+     *
+     * @return string[]
+     */
+    private static function scanCandidates(string $scan): array
+    {
+        $candidates = [$scan];
+
+        $parts = preg_split('/[^A-Za-z0-9]+/', $scan, -1, PREG_SPLIT_NO_EMPTY);
+        if (count($parts) > 1) {
+            $parts = array_values(array_unique(array_filter($parts, fn ($p) => strlen($p) >= 8)));
+            usort($parts, function ($a, $b) {
+                $aSpx = (int) preg_match('/^SPX[A-Z]{2}\d/i', $a);
+                $bSpx = (int) preg_match('/^SPX[A-Z]{2}\d/i', $b);
+
+                return [$bSpx, strlen($b)] <=> [$aSpx, strlen($a)];
+            });
+            $candidates = array_merge($candidates, $parts);
+        }
+
+        return array_values(array_unique($candidates));
     }
 
     /**
