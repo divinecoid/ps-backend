@@ -117,6 +117,18 @@ class ProductController extends Controller
             ->groupBy('stock_batch_id')
             ->orderByRaw('MIN(created_at) DESC');
 
+        // Search by series or barcode: keep only the batches that contain a match.
+        if ($request->filled('search')) {
+            $term = trim((string) $request->input('search'));
+            $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term) . '%';
+            $matching = Product::query()
+                ->where(fn($q) => $q->where('series', 'like', $like)->orWhere('barcode', 'like', $like))
+                ->select('stock_batch_id');
+            $query->where(function ($q) use ($matching) {
+                $q->whereIn('stock_batch_id', $matching->whereNotNull('stock_batch_id'));
+            });
+        }
+
         $data = $query->paginate($perPage);
 
         $modelIds = collect($data->items())->pluck('sample_model_id')->filter()->unique();
@@ -132,7 +144,19 @@ class ProductController extends Controller
             ->pluck('rack_id', 'stock_batch_id');
         $racks = \App\Models\MasterData\Rack::with('warehouse')->whereIn('id', $rackByBatch->values())->get()->keyBy('id');
 
-        $items = collect($data->items())->map(function ($row) use ($models, $rackByBatch, $racks) {
+        // Quick-identify info per batch (series / color / size), so the list
+        // shows enough to find a batch without opening its detail.
+        $detailRows = Product::whereIn('stock_batch_id', $batchIds)
+            ->with(['color:id,name', 'size:id,name'])
+            ->select('stock_batch_id', 'series', 'color_id', 'size_id')
+            ->get()
+            ->groupBy('stock_batch_id');
+
+        $items = collect($data->items())->map(function ($row) use ($models, $rackByBatch, $racks, $detailRows) {
+            $rows = $detailRows[$row->stock_batch_id] ?? collect();
+            $seriesList = $rows->pluck('series')->filter()->unique()->values();
+            $colorNames = $rows->map(fn($r) => $r->color?->name)->filter()->unique()->values();
+            $sizeNames = $rows->map(fn($r) => $r->size?->name)->filter()->unique()->values();
             $rack = $racks[$rackByBatch[$row->stock_batch_id] ?? null] ?? null;
             $isUngrouped = $row->stock_batch_id === null;
             $sampleModel = $models[$row->sample_model_id] ?? null;
@@ -153,6 +177,10 @@ class ProductController extends Controller
                 // dozen batch, pieces otherwise) — what "Jumlah" edits.
                 'qty' => (int) ($row->dozen_count > 0 ? $row->dozen_count : $row->piece_count),
                 'created_at' => $row->created_at,
+                'series_sample' => $seriesList->first(),
+                'series_more' => max(0, $seriesList->count() - 1),
+                'color_summary' => $colorNames->count() > 1 ? $colorNames->first() . ' +' . ($colorNames->count() - 1) : $colorNames->first(),
+                'size_summary' => $sizeNames->count() > 1 ? $sizeNames->first() . ' +' . ($sizeNames->count() - 1) : $sizeNames->first(),
                 'model_summary' => $row->distinct_model_count == 1 ? $sampleModel?->name : "{$row->distinct_model_count} model",
             ];
         });
