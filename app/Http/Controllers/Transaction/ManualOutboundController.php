@@ -116,7 +116,7 @@ class ManualOutboundController extends Controller
                 }
 
                 // Cek produk ada dan belum di-soft-delete
-                $product = Product::where('barcode', $barcode)->first();
+                $product = Product::pickForOutbound($barcode);
 
                 if (!$product) {
                     return $this->errorResponse(404, 'Barcode tidak ditemukan dalam sistem.');
@@ -189,7 +189,7 @@ class ManualOutboundController extends Controller
                         continue;
                     }
 
-                    $product = Product::where('barcode', $barcode)->first();
+                    $product = Product::pickForOutbound($barcode);
 
                     if (!$product) {
                         $invalidBarcodes[] = $barcode;
@@ -226,6 +226,14 @@ class ManualOutboundController extends Controller
 
                         // Proses setiap produk
                         foreach ($productsToProcess as $barcode => $product) {
+                            // Barcode stok lama bisa kembar: pilih ulang dengan lock
+                            // supaya baris gudang kecil yang terpotong, dan tidak ada
+                            // dua proses yang memotong baris yang sama.
+                            $product = Product::pickForOutbound($barcode, lock: true);
+                            if (!$product || $product->trashed()) {
+                                throw new \RuntimeException("Barcode {$barcode} sudah tidak tersedia.");
+                            }
+
                             // Simpan detail log
                             ManualOutboundDetail::create([
                                 'manual_outbound_id' => $outbound->id,
