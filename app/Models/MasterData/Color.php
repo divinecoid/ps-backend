@@ -18,7 +18,12 @@ class Color extends Model
 
     protected $fillable = [
         'code',
-        'name'
+        'name',
+        'low_stock_dozen',
+    ];
+
+    protected $casts = [
+        'low_stock_dozen' => 'integer',
     ];
 
     // Define relationship with Product model

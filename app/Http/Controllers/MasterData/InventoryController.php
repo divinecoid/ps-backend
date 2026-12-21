@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Traits\CrudTrait;
 use App\Models\MasterData\Inventory;
 use Illuminate\Database\Eloquent\Builder;
+use App\Services\LargeStockService;
 use Illuminate\Http\Request;
 
 class InventoryController extends Controller
@@ -107,6 +108,29 @@ class InventoryController extends Controller
     public function master(Request $request)
     {
         return $this->mergedList($request, true);
+    }
+
+    /**
+     * Gudang besar per model: warna × ukuran dalam satu panggilan.
+     */
+    public function summary(Request $request, LargeStockService $stock)
+    {
+        $models = $stock->matrix($request->input('model_id'));
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $models = $models->filter(fn($m) => stripos($m['model_name'], $search) !== false
+                || stripos((string) $m['model_sku'], $search) !== false)->values();
+        }
+
+        return $this->successResponse($models);
+    }
+
+    /**
+     * Rekap stok per model: gudang besar + gudang kecil + di CMT.
+     */
+    public function recap(LargeStockService $stock)
+    {
+        return $this->successResponse($stock->recap());
     }
 
     public function show($id)

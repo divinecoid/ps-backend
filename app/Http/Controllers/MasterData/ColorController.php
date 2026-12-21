@@ -21,6 +21,7 @@ class ColorController extends Controller
             'id' => $data->id,
             'code' => $data->code,
             'name' => $data->name,
+            'low_stock_dozen' => (int) $data->low_stock_dozen,
         ];
     }
 
@@ -64,6 +65,7 @@ class ColorController extends Controller
             [
                 'code' => 'required|string|unique:mdx_colors,code|max:255',
                 'name' => 'required|string|max:255',
+                'low_stock_dozen' => 'sometimes|integer|min:0|max:100000',
             ],
             null
         );
@@ -83,6 +85,7 @@ class ColorController extends Controller
                     Rule::unique('mdx_colors', 'code')->ignore($id)
                 ],
                 'name' => 'required|string|max:255',
+                'low_stock_dozen' => 'sometimes|integer|min:0|max:100000',
             ],
             null
         );

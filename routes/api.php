@@ -374,6 +374,8 @@ Route::prefix('small-inventory')->middleware(['checkrole', 'acm:gudang_kecil,rea
 Route::prefix('inventory')->middleware(['checkrole', 'acm:gudang_besar,read'])->group(function () {
     Route::get('/', [InventoryController::class, 'index']);
     Route::get('/master', [InventoryController::class, 'master']);
+    Route::get('/summary', [InventoryController::class, 'summary']);
+    Route::get('/recap', [InventoryController::class, 'recap']);
     Route::get('{id}', [InventoryController::class, 'show']);
 });
 Route::prefix('inventory')->middleware(['checkrole', 'acm:gudang_besar,create'])->group(function () {

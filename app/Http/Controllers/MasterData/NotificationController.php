@@ -9,6 +9,7 @@ use App\Models\MasterData\Product;
 use App\Models\MasterData\Rack;
 use App\Models\MasterData\Warehouse;
 use App\Models\MasterData\User;
+use App\Services\LargeStockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -62,9 +63,9 @@ class NotificationController extends Controller
         ]);
     }
 
-    public function lowStock(Request $request)
+    public function lowStock(Request $request, LargeStockService $largeStock)
     {
-        $lowStockItems = $this->getLowStockItems();
+        $lowStockItems = $this->getLowStockItems()->concat($largeStock->lowStockItems())->values();
 
         if ($lowStockItems->isNotEmpty()) {
             $this->storeLowStockNotifications($lowStockItems);
@@ -168,12 +169,12 @@ class NotificationController extends Controller
                         'type' => self::LOW_STOCK_NOTIFICATION_TYPE,
                     ],
                     [
-                        'title' => "Stok rendah: {$item['rack_name']}",
-                        'message' => "{$item['quantity']} item tersisa di rak {$item['rack_name']}.",
+                        'title' => $this->lowStockTitle($item),
+                        'message' => $this->lowStockMessage($item),
                         'data' => [
-                            'rack_id' => $item['rack_id'],
-                            'rack_code' => $item['rack_code'],
-                            'rack_name' => $item['rack_name'],
+                            'rack_id' => $item['rack_id'] ?? null,
+                            'rack_code' => $item['rack_code'] ?? null,
+                            'rack_name' => $item['rack_name'] ?? null,
                             'model_id' => $item['model_id'],
                             'color_id' => $item['color_id'],
                             'size_id' => $item['size_id'],
@@ -245,6 +246,30 @@ class NotificationController extends Controller
             'message' => 'Notification created successfully',
             'data' => $notification
         ]);
+    }
+
+    private function lowStockTitle(array $item): string
+    {
+        if (($item['warehouse_scope'] ?? null) !== 'Gudang Besar') {
+            return "Stok rendah: {$item['rack_name']}";
+        }
+
+        $label = trim("{$item['model_name']} {$item['color_name']} " . ($item['size_name'] ?? ''));
+
+        return "Stok rendah (Gudang Besar): {$label}";
+    }
+
+    private function lowStockMessage(array $item): string
+    {
+        if (($item['warehouse_scope'] ?? null) !== 'Gudang Besar') {
+            return "{$item['quantity']} item tersisa di rak {$item['rack_name']}.";
+        }
+
+        $dozen = intdiv($item['quantity'], LargeStockService::DOZEN);
+        $limit = intdiv($item['threshold'], LargeStockService::DOZEN);
+        $scope = $item['size_name'] ? "ukuran {$item['size_name']}" : 'semua ukuran';
+
+        return "Sisa {$item['quantity']} pcs ({$dozen} lusin) untuk {$scope}; batas {$limit} lusin.";
     }
 
     private function buildUniqueKey($rackId)
