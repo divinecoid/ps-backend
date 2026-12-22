@@ -61,6 +61,7 @@ class OrderMirrorController extends Controller
 
         return [
             'order_sn' => $order->order_sn,
+            'booking_sn' => $order->booking_sn,
             'status' => $order->status?->value,
             'awb_code' => $order->awb_code,
             'total_price' => $order->total_price,

@@ -25,6 +25,7 @@ class OrderController extends Controller
         return fn($data) => [
             'id' => $data->id,
             'order_sn' => $data->order_sn,
+            'booking_sn' => $data->booking_sn,
             'awb_code' => $data->awb_code,
             'read_at' => $data->read_at?->utc()->toISOString(),
             'prepared_at' => $data->prepared_at?->utc()->toISOString(),

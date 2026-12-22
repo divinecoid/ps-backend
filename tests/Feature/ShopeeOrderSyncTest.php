@@ -51,7 +51,8 @@ class ShopeeOrderSyncTest extends TestCase
         });
         Schema::create('trx_orders', function ($t) {
             $t->uuid('id')->primary();
-            $t->string('order_sn');
+            $t->string('order_sn')->unique();
+            $t->string('booking_sn')->nullable()->unique();
             $t->string('status');
             foreach (['online_store_id', 'marketplace_id', 'total_price', 'total_shipping', 'total_amount', 'customer_name', 'customer_phone', 'customer_address', 'awb_code'] as $column) {
                 $t->string($column)->nullable();
@@ -65,6 +66,16 @@ class ShopeeOrderSyncTest extends TestCase
             $t->timestamp('ship_by_at')->nullable();
             $t->timestamp('ordered_at')->nullable();
             $t->timestamp('read_at')->nullable();
+            $t->timestamps();
+            $t->softDeletes();
+        });
+
+        Schema::create('trx_order_items', function ($t) {
+            $t->uuid('id')->primary();
+            foreach (['order_id', 'order_item_id', 'product_id', 'sku', 'item_name', 'color', 'size', 'price', 'discounted_price', 'item_prepared_at'] as $column) {
+                $t->string($column)->nullable();
+            }
+            $t->integer('quantity_purchased')->default(0);
             $t->timestamps();
             $t->softDeletes();
         });

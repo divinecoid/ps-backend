@@ -34,6 +34,7 @@ class FailedDeliveryTest extends TestCase
             $t->softDeletes();
         });
         Schema::create('trx_orders', function ($t) {
+            $t->string('booking_sn')->nullable();
             $t->string('id')->primary();
             $t->string('order_sn');
             $t->string('awb_code')->nullable();

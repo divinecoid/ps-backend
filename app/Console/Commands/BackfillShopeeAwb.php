@@ -29,6 +29,7 @@ class BackfillShopeeAwb extends Command
         $orders = Order::with(['online_store', 'marketplace'])
             ->whereHas('marketplace', fn ($q) => $q->where('code', 'shopee'))
             ->whereIn('status', ['ready_to_pickup', 'wait_courier', 'shipped'])
+            ->withoutUnmatchedBookings()
             ->where('created_at', '>=', now()->subDays(max(1, (int) $this->option('days'))))
             ->where(fn ($q) => $q->whereNull('awb_code')
                 ->orWhere('awb_code', '')

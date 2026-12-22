@@ -299,6 +299,49 @@ class ShopeeService
         return $this->request('GET', $path, $params);
     }
 
+    /** Bookings (advance fulfilment) changed in the period; at most 15 days at once. */
+    public function getBookingList($timeFrom, $timeTo, $pageSize = 100, $cursor = '')
+    {
+        $params = [
+            'time_range_field' => 'update_time',
+            'time_from' => $timeFrom,
+            'time_to' => $timeTo,
+            'page_size' => $pageSize,
+        ];
+        if (!empty($cursor)) {
+            $params['cursor'] = $cursor;
+        }
+
+        return $this->request('GET', '/api/v2/order/get_booking_list', $params);
+    }
+
+    /** @param string[] $bookingSnList at most 50 */
+    public function getBookingDetail(array $bookingSnList)
+    {
+        return $this->request('GET', '/api/v2/order/get_booking_detail', [
+            'booking_sn_list' => implode(',', $bookingSnList),
+            'response_optional_fields' => 'item_list,recipient_address,shipping_carrier',
+        ]);
+    }
+
+    /** Resi of a booking, or null when Shopee has none yet or the call fails. */
+    public function fetchBookingTrackingNumber(string $bookingSn): ?string
+    {
+        try {
+            $res = $this->request('GET', '/api/v2/logistics/get_booking_tracking_number', ['booking_sn' => $bookingSn]);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if (!empty($res['error'])) {
+            return null;
+        }
+
+        $tracking = trim((string) ($res['response']['tracking_number'] ?? ''));
+
+        return $tracking !== '' ? $tracking : null;
+    }
+
     /**
      * Get Order Detail from Shopee
      * 

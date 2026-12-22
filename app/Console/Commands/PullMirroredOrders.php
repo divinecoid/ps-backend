@@ -104,7 +104,10 @@ class PullMirroredOrders extends Command
             // wait_courier means "scanned outbound"; that scan has not happened in this app.
             $unscanned = $incoming === OrderStatus::WAIT_COURIER ? OrderStatus::READY_TO_PICKUP : $incoming;
 
-            $order = Order::where('order_sn', $p['order_sn'])->first();
+            $bookingSn = $p['booking_sn'] ?? null;
+            // A booking is renamed to its order number once matched, so look for both.
+            $order = Order::where('order_sn', $p['order_sn'])->first()
+                ?? ($bookingSn ? Order::where('booking_sn', $bookingSn)->first() : null);
 
             $fields = collect($p)->only([
                 'awb_code', 'total_price', 'total_shipping', 'total_amount', 'customer_name', 'customer_phone',
@@ -115,6 +118,7 @@ class PullMirroredOrders extends Command
             if (!$order) {
                 $order = Order::create($fields + [
                     'order_sn' => $p['order_sn'],
+                    'booking_sn' => $bookingSn,
                     'status' => $unscanned,
                     'online_store_id' => $store->id,
                     'marketplace_id' => $store->marketplace_id,
@@ -125,6 +129,8 @@ class PullMirroredOrders extends Command
                 $status = $syncStatus ? $incoming : $this->advancedStatus($order->status, $unscanned);
 
                 $order->update(array_filter($fields, fn ($v) => $v !== null)
+                    + ['order_sn' => $p['order_sn']]
+                    + ($bookingSn ? ['booking_sn' => $bookingSn] : [])
                     + ($status ? ['status' => $status] : []));
             }
 

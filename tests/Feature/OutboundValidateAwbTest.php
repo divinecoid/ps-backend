@@ -17,7 +17,7 @@ class OutboundValidateAwbTest extends TestCase
 
         Schema::create('trx_orders', function ($t) {
             $t->string('id')->primary();
-            foreach (['order_sn', 'awb_code', 'status', 'is_outbounded', 'marketplace_id', 'online_store_id'] as $column) {
+            foreach (['order_sn', 'booking_sn', 'awb_code', 'status', 'is_outbounded', 'marketplace_id', 'online_store_id'] as $column) {
                 $t->string($column)->nullable();
             }
             $t->timestamps();

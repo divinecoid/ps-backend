@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 use App\Services\ShopeeService;
+use App\Services\ShopeeBookingSync;
 use App\Models\MasterData\OnlineStore;
 use App\Models\MasterData\Marketplace;
 use App\Models\Transactions\Order;
@@ -92,6 +93,17 @@ class FetchShopeeOrders extends Command
                 $shopeeService->setStore($store);
 
                 $this->info("Fetching orders from " . date('Y-m-d H:i:s', $timeFrom) . " to " . date('Y-m-d H:i:s', $timeTo));
+
+                // Bookings first, so an order matched to one finds its row.
+                // A failure here must not stop the order sync.
+                try {
+                    $bookings = app()->makeWith(ShopeeBookingSync::class, ['shopee' => $shopeeService])
+                        ->sync($store, $timeFrom, $timeTo);
+                    $this->info("Found {$bookings} bookings for store {$store->store_name}.");
+                } catch (\Throwable $e) {
+                    $this->error('Booking sync failed for store ' . $store->store_name . ': ' . $e->getMessage());
+                    Log::error('Shopee booking sync failed for store ' . $store->store_name, ['error' => $e->getMessage()]);
+                }
 
                 // 1. Get List of Orders
                 $orderSns = $this->collectOrderSns($shopeeService, $store, $timeFrom, $timeTo);
@@ -239,8 +251,18 @@ class FetchShopeeOrders extends Command
             // Get Shopee marketplace ID
             $shopeeMarketplace = Marketplace::where('code', 'shopee')->first();
 
-            // Find existing order by order_sn
-            $order = Order::where('order_sn', $detail['order_sn'])->first();
+            // Find existing order by order_sn, or the booking it was matched to
+            $bookingSn = ($detail['booking_sn'] ?? '') ?: null;
+            $order = Order::where('order_sn', $detail['order_sn'])->lockForUpdate()->first();
+            $booking = $bookingSn ? Order::where('booking_sn', $bookingSn)->lockForUpdate()->first() : null;
+
+            if ($booking && $order && !$order->is($booking)) {
+                $order = app()->makeWith(ShopeeBookingSync::class, ['shopee' => $this->shopeeService])->merge($order, $booking);
+            }
+            $order ??= $booking;
+
+            // The row still carries the booking number: it becomes this order now.
+            $adopting = (bool) $order?->isUnmatchedBooking();
 
             // PROCESSED = pengiriman sudah diatur. Gudang hanya bisa scan order ready_to_pickup,
             // jadi order baru boleh menjadi wait_courier setelah di-scan outbound.
@@ -264,7 +286,13 @@ class FetchShopeeOrders extends Command
                 'marketplace_id' => $shopeeMarketplace?->id,
             ];
 
-            if ($order) {
+            if ($adopting) {
+                $order->update(array_filter($orderData, fn ($value) => $value !== null)
+                    + ['order_sn' => $detail['order_sn']]
+                    + $this->shippingInfo($detail));
+
+                $this->info("   Booking {$bookingSn} is now order " . $detail['order_sn']);
+            } elseif ($order) {
                 // Jika order sudah ada, HANYA UPDATE STATUS dan info pengiriman
                 // (kurir sering baru ditentukan setelah order masuk).
                 // Jangan timpa data lain seperti customer_address, awb_code, dll yang mungkin sudah diubah manual/sistem lain.
@@ -283,9 +311,17 @@ class FetchShopeeOrders extends Command
                 $this->info("   Creating New Order: " . $detail['order_sn']);
             }
 
+            if ($bookingSn && !$order->booking_sn && !Order::withTrashed()->where('booking_sn', $bookingSn)->exists()) {
+                $order->update(['booking_sn' => $bookingSn]);
+            }
+
             $this->syncTrackingNumber($order, $detail);
 
             if (isset($detail['item_list'])) {
+                $fromBooking = $this->bookingItems($order);
+                // Pieces were already taken from stock for the booking's items
+                $frozen = $order->is_outbounded && $fromBooking->isNotEmpty();
+
                 foreach ($detail['item_list'] as $itemData) {
 
                     // Logic to extract color and size from model_name
@@ -298,6 +334,20 @@ class FetchShopeeOrders extends Command
                         $parts = explode(',', $itemData['model_name']);
                         $color = trim($parts[0] ?? '');
                         $size = trim($parts[1] ?? '');
+                    }
+
+                    // Keep the row scanned (or being scanned) under the booking
+                    $bookingItem = $fromBooking->first(fn ($row) => $row->order_item_id === ShopeeBookingSync::itemKey($itemData)
+                        && (string) $row->color === (string) $color
+                        && (string) $row->size === (string) $size);
+                    if ($bookingItem) {
+                        $bookingItem->update(['order_item_id' => (string) $itemData['order_item_id']]);
+                        $fromBooking = $fromBooking->reject(fn ($row) => $row->is($bookingItem));
+                    } elseif ($frozen) {
+                        Log::warning("Order {$order->order_sn} has an item its outbounded booking did not have; check the stock", [
+                            'sku' => $itemData['model_sku'] ?? null, 'color' => $color, 'size' => $size,
+                        ]);
+                        continue;
                     }
 
                     // Shopee reuses the same order_item_id for every variation of one
@@ -326,6 +376,17 @@ class FetchShopeeOrders extends Command
                         ]
                     );
                 }
+
+                // Booking rows the order does not have
+                foreach ($fromBooking as $row) {
+                    if ($row->item_prepared_at === null && !$order->is_outbounded) {
+                        $row->forceDelete();
+                    } else {
+                        Log::warning("Order {$order->order_sn}: a prepared booking item is not in the order; check the stock", [
+                            'sku' => $row->sku, 'color' => $row->color, 'size' => $row->size,
+                        ]);
+                    }
+                }
             }
 
             DB::commit();
@@ -342,6 +403,18 @@ class FetchShopeeOrders extends Command
         }
     }
 
+    /** Items still keyed as booking items, empty for ordinary orders. */
+    private function bookingItems(Order $order): \Illuminate\Support\Collection
+    {
+        if (!$order->booking_sn) {
+            return collect();
+        }
+
+        return OrderItem::where('order_id', $order->id)
+            ->where('order_item_id', 'like', ShopeeBookingSync::ITEM_PREFIX . '%')
+            ->get();
+    }
+
     /**
      * Simpan nomor resi asli (barcode label) ke awb_code. Hanya setelah pengiriman
      * diatur di Shopee; sebelum itu Shopee belum punya resi. awb_code lama yang
@@ -350,7 +423,7 @@ class FetchShopeeOrders extends Command
     private function syncTrackingNumber(Order $order, array $detail): void
     {
         $arranged = in_array($detail['order_status'] ?? '', ['PROCESSED', 'SHIPPED', 'TO_CONFIRM_RECEIVE'], true);
-        $missing = empty($order->awb_code) || $order->awb_code === $order->order_sn;
+        $missing = empty($order->awb_code) || in_array($order->awb_code, [$order->order_sn, $order->booking_sn], true);
 
         if (!$arranged || !$missing) {
             return;

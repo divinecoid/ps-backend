@@ -19,6 +19,7 @@ class Order extends Model
 
     protected $fillable = [
         'order_sn',
+        'booking_sn',
         'awb_code',
         'read_at',
         'prepared_at',
@@ -61,6 +62,18 @@ class Order extends Model
         'ship_by_at' => 'datetime',
         'ordered_at' => 'datetime',
     ];
+
+    /** A Shopee booking that has no order yet: the order APIs do not know it. */
+    public function isUnmatchedBooking(): bool
+    {
+        return $this->booking_sn !== null && $this->order_sn === $this->booking_sn;
+    }
+
+    public function scopeWithoutUnmatchedBookings($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull($this->qualifyColumn('booking_sn'))
+            ->orWhereColumn($this->qualifyColumn('order_sn'), '!=', $this->qualifyColumn('booking_sn')));
+    }
 
     // Define relationship with Order Item model
     public function order_items()

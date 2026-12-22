@@ -141,6 +141,7 @@ class FailedDeliveryDetector
         }
 
         $orders = Order::where('online_store_id', $store->id)
+            ->withoutUnmatchedBookings()
             ->whereIn('status', [OrderStatus::SHIPPED->value, OrderStatus::CANCELLED->value])
             ->whereNotNull('awb_code')->where('awb_code', '!=', '')
             ->whereRaw('COALESCE(ordered_at, created_at) >= ?', [now()->subDays(self::LOOKBACK_DAYS)])

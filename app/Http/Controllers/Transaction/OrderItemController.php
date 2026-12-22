@@ -34,7 +34,8 @@ class OrderItemController extends Controller
                 ->first()
                 ?? Order::where('order_sn', $candidate)
                     ->with(['marketplace', 'online_store'])
-                    ->first();
+                    ->first()
+                ?? self::findByReservation($candidate);
 
             if ($order) {
                 break;
@@ -55,6 +56,8 @@ class OrderItemController extends Controller
             in_array($order->status, [OrderStatus::CANCELLED, OrderStatus::RETURNED], true) =>
                 "Order dengan status '{$order->status->value}' tidak bisa disiapkan.",
             (bool) $order->is_outbounded => 'Resi ini sudah disiapkan sebelumnya',
+            $order->status === OrderStatus::READY_TO_SHIP && $order->booking_sn !== null =>
+                'Pengiriman booking ini belum diatur. Atur dulu di Shopee Seller Center.',
             $order->status === OrderStatus::READY_TO_SHIP =>
                 'Pengiriman order ini belum diatur. Atur dulu di menu Pesanan.',
             $order->status !== OrderStatus::READY_TO_PICKUP =>
@@ -102,6 +105,22 @@ class OrderItemController extends Controller
                 ]
             ]
         ], 200);
+    }
+
+    /**
+     * Shopee "Pengiriman Kilat" labels print the booking number as "Reservasi",
+     * sometimes without its last three characters.
+     */
+    private static function findByReservation(string $scan): ?Order
+    {
+        if (!preg_match('/^\d{6}[A-Z0-9]{10,}$/i', $scan)) {
+            return null;
+        }
+
+        return Order::where(fn ($q) => $q->where('booking_sn', $scan)
+                ->when(strlen($scan) === 16, fn ($q) => $q->orWhere('booking_sn', 'like', $scan . '___')))
+            ->with(['marketplace', 'online_store'])
+            ->first();
     }
 
     /**

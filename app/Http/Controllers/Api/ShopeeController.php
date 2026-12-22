@@ -250,6 +250,10 @@ class ShopeeController extends Controller
                 ], 404);
             }
 
+            if ($order->booking_sn !== null) {
+                return $this->bookingRefusal();
+            }
+
             if ($order->online_store) {
                 $this->ensureValidToken($order->online_store);
                 $this->shopeeService->setStore($order->online_store);
@@ -295,6 +299,10 @@ class ShopeeController extends Controller
                     'success' => false,
                     'message' => 'Order not found.'
                 ], 404);
+            }
+
+            if ($order->booking_sn !== null) {
+                return $this->bookingRefusal();
             }
 
             if ($order->online_store) {
@@ -437,6 +445,10 @@ class ShopeeController extends Controller
                 ], 404);
             }
 
+            if ($order->isUnmatchedBooking()) {
+                return $this->bookingRefusal();
+            }
+
             if ($order->online_store) {
                 $this->ensureValidToken($order->online_store);
                 $this->shopeeService->setStore($order->online_store);
@@ -477,6 +489,10 @@ class ShopeeController extends Controller
                     'success' => false,
                     'message' => 'Order not found.'
                 ], 404);
+            }
+
+            if ($order->isUnmatchedBooking()) {
+                return $this->bookingRefusal();
             }
 
             if ($order->online_store) {
@@ -534,5 +550,14 @@ class ShopeeController extends Controller
                 'message' => $e->getMessage()
             ], 500);
         }
+    }
+
+    /** Arranging and printing a booking is not supported here yet. */
+    private function bookingRefusal()
+    {
+        return response()->json([
+            'success' => false,
+            'message' => 'Ini booking Pengiriman Kilat. Atur pengiriman dan cetak labelnya di Shopee Seller Center.',
+        ], 422);
     }
 }

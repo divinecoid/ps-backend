@@ -59,6 +59,11 @@ class AutomateShopeeShipment extends Command
         $this->info("Found " . $orders->count() . " orders to process.");
 
         foreach ($orders as $order) {
+            // Bookings are arranged in Seller Center
+            if ($order->booking_sn !== null) {
+                $this->warn("Skipping booking order {$order->order_sn}.");
+                continue;
+            }
             $this->processOrder($order);
         }
     }

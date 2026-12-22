@@ -40,6 +40,7 @@ class OrderMirrorTest extends TestCase
             $t->softDeletes();
         });
         Schema::create('trx_orders', function ($t) {
+            $t->string('booking_sn')->nullable();
             $t->uuid('id')->primary();
             $t->string('order_sn');
             $t->string('status');
