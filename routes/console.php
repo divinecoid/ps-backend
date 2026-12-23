@@ -17,7 +17,7 @@ Artisan::command('inspire', function () {
 // tokens (prod) may talk to Shopee/TikTok, because refreshing rotates the tokens.
 if (config('marketplace.mirror.source_url')) {
     Schedule::command('orders:mirror-pull')
-        ->everyFiveMinutes()
+        ->cron('*/20 * * * *')
         ->withoutOverlapping()
         ->name('orders-mirror-pull')
         ->onOneServer();
