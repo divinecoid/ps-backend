@@ -61,9 +61,11 @@ class LargeStockService
 
         $cmt = DB::table('trx_request_details as rd')
             ->joinSub($cuttingColor, 'cc', 'cc.fabric_cutting_id', '=', 'rd.cloth_id')
+            ->join('trx_requests as r', 'r.id', '=', 'rd.request_id')
+            ->leftJoin('mdx_cmts as cm', 'cm.id', '=', 'r.cmt_id')
             ->when($modelId, fn($q) => $q->where('rd.model_id', $modelId))
-            ->groupBy('rd.model_id', 'cc.color_id', 'rd.size_id')
-            ->selectRaw('rd.model_id, cc.color_id, rd.size_id,
+            ->groupBy('rd.model_id', 'cc.color_id', 'rd.size_id', 'r.cmt_id', 'cm.name')
+            ->selectRaw('rd.model_id, cc.color_id, rd.size_id, r.cmt_id, cm.name as cmt_name,
                 SUM(GREATEST(rd.req_qty - rd.rec_qty - rd.rec_bs_qty, 0)) as qty')
             ->get()->map(fn($r) => (object) (['type' => 'cmt'] + (array) $r));
 
@@ -103,6 +105,7 @@ class LargeStockService
         $rows = $this->rows($modelId)->map(function ($r) {
             $r->cmt = 0;
             $r->cut = 0;
+            $r->cmt_by = [];
             return $r;
         });
         $pipeline = $this->pipelineRows($modelId);
@@ -131,10 +134,16 @@ class LargeStockService
                     'color_id' => $p->color_id, 'color_name' => $c->name, 'color_code' => $c->code,
                     'low_stock_dozen' => $c->low_stock_dozen,
                     'size_id' => $p->size_id, 'size_name' => $z->name, 'size_code' => $z->code,
-                    'quantity' => 0, 'cmt' => 0, 'cut' => 0,
+                    'quantity' => 0, 'cmt' => 0, 'cut' => 0, 'cmt_by' => [],
                 ];
             }
             $byKey[$k]->{$p->type} += (int) $p->qty;
+            if ($p->type === 'cmt') {
+                $by = $byKey[$k]->cmt_by;
+                $name = $p->cmt_name ?: 'CMT tanpa nama';
+                $by[$name] = ($by[$name] ?? 0) + (int) $p->qty;
+                $byKey[$k]->cmt_by = $by;
+            }
         }
 
         return $byKey->values()->sortBy([['model_name', 'asc'], ['color_name', 'asc'], ['size_name', 'asc']])->values();
@@ -166,12 +175,12 @@ class LargeStockService
                     'is_low' => $total <= $threshold,
                     'sizes' => $colorRows->map(function ($r) use ($withPipeline) {
                         $cell = $this->cell($r);
-                        return $withPipeline ? $cell + $this->pipelineCell((int) $r->cmt, (int) $r->cut) : $cell;
+                        return $withPipeline ? $cell + $this->pipelineCell((int) $r->cmt, (int) $r->cut, $r->cmt_by) : $cell;
                     })->values(),
                 ];
 
                 return $withPipeline
-                    ? $color + $this->pipelineCell((int) $colorRows->sum('cmt'), (int) $colorRows->sum('cut'))
+                    ? $color + $this->pipelineCell((int) $colorRows->sum('cmt'), (int) $colorRows->sum('cut'), $this->mergeCmtBy($colorRows->pluck('cmt_by')))
                     : $color;
             })->values();
 
@@ -189,17 +198,43 @@ class LargeStockService
             ];
 
             return $withPipeline
-                ? $model + $this->pipelineCell((int) $colors->sum('cmt'), (int) $colors->sum('cut'))
+                ? $model + $this->pipelineCell((int) $colors->sum('cmt'), (int) $colors->sum('cut'), $this->mergeCmtBy($colors->pluck('cmt_detail')))
                 : $model;
         })->values();
     }
 
-    private function pipelineCell(int $cmt, int $cut): array
+    private function pipelineCell(int $cmt, int $cut, array $cmtBy = []): array
     {
+        $detail = [];
+        foreach ($cmtBy as $name => $qty) {
+            $detail[] = ['name' => (string) $name, 'qty' => (int) $qty];
+        }
+        usort($detail, fn($a, $b) => $b['qty'] <=> $a['qty']);
+
         return [
             'cmt' => $cmt,
             'cut' => $cut,
+            'cmt_detail' => $detail,
         ];
+    }
+
+    /**
+     * Jumlahkan rincian per CMT ([nama => pcs]) dari beberapa baris/ukuran.
+     * Menerima daftar array [nama => pcs] atau daftar rincian ([['name','qty']]) dari level bawah.
+     */
+    private function mergeCmtBy(Collection $lists): array
+    {
+        $out = [];
+        foreach ($lists as $list) {
+            foreach ((array) $list as $k => $v) {
+                if (is_array($v)) {
+                    $out[$v['name']] = ($out[$v['name']] ?? 0) + (int) $v['qty'];
+                } else {
+                    $out[$k] = ($out[$k] ?? 0) + (int) $v;
+                }
+            }
+        }
+        return $out;
     }
 
     /**
