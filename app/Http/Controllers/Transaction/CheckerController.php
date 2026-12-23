@@ -146,32 +146,31 @@ class CheckerController extends Controller
             $colorString = trim($item->color ?? '');
             $size = $alias('size', trim($item->size ?? ''));
             
-            // Check if this is a bundle (contains PAKET, *, or +)
-            if (preg_match('/^(?:PAKET(\d+)-)?(?:(.+?)\*)?([^+]+)(?:\+(.+))?$/i', $sku, $matches)) {
-                $quantity = isset($matches[1]) && $matches[1] ? (int)$matches[1] : 1;
-                $logo = isset($matches[2]) ? $matches[2] : null;
-                $mainSku = $alias('sku', isset($matches[3]) ? trim($matches[3]) : '');
-                $extraSku = isset($matches[4]) ? $alias('sku', trim($matches[4])) : null;
-                
-                // Split colors by = or |
-                $colors = $colorString ? preg_split('/[=|]/', $colorString) : [''];
-                
-                // Add main SKU items with their colors
-                for ($i = 0; $i < $quantity; $i++) {
-                    $itemColor = $alias('color', isset($colors[$i]) ? trim($colors[$i]) : 'Hitam');
-                    $key = strtolower($mainSku) . '|' . strtolower($itemColor) . '|' . strtolower($size);
-                    $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + 1;
-                }
-                
-                // Add extra SKU (default color: Hitam/Black)
-                if ($extraSku) {
-                    $key = strtolower($extraSku) . '|hitam|' . strtolower($size);
-                    $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + 1;
-                }
-            } else {
-                // Simple SKU, not a bundle
-                $key = strtolower($alias('sku', $sku)) . '|' . strtolower($alias('color', $colorString)) . '|' . strtolower($size);
-                $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + (int)$item->quantity_purchased;
+            // The pattern also matches a plain SKU (one piece, no package).
+            if (!preg_match('/^(?:PAKET(\d+)-)?(?:(.+?)\*)?([^+]+)(?:\+(.+))?$/i', $sku, $matches)) {
+                continue;
+            }
+
+            $packageSize = isset($matches[1]) && $matches[1] ? (int)$matches[1] : 1;
+            $mainSku = $alias('sku', isset($matches[3]) ? trim($matches[3]) : '');
+            $extraSku = isset($matches[4]) ? $alias('sku', trim($matches[4])) : null;
+            // Every piece is needed once per unit ordered.
+            $ordered = (int)$item->quantity_purchased;
+
+            // Split colors by = or |
+            $colors = $colorString ? preg_split('/[=|]/', $colorString) : [''];
+
+            // Add main SKU items with their colors
+            for ($i = 0; $i < $packageSize; $i++) {
+                $itemColor = $alias('color', isset($colors[$i]) ? trim($colors[$i]) : 'Hitam');
+                $key = strtolower($mainSku) . '|' . strtolower($itemColor) . '|' . strtolower($size);
+                $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + $ordered;
+            }
+
+            // Add extra SKU (default color: Hitam/Black)
+            if ($extraSku) {
+                $key = strtolower($extraSku) . '|hitam|' . strtolower($size);
+                $expandedRequired[$key] = ($expandedRequired[$key] ?? 0) + $ordered;
             }
         }
 
