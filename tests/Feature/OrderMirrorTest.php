@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Enums\OrderStatus;
 use App\Models\MasterData\OnlineStore;
 use App\Models\Transactions\Order;
+use App\Services\ShopeeBookingSync;
 use App\Services\ShopeeService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -40,7 +42,7 @@ class OrderMirrorTest extends TestCase
             $t->softDeletes();
         });
         Schema::create('trx_orders', function ($t) {
-            $t->string('booking_sn')->nullable();
+            $t->string('booking_sn')->nullable()->unique();
             $t->uuid('id')->primary();
             $t->string('order_sn');
             $t->string('status');
@@ -220,6 +222,84 @@ class OrderMirrorTest extends TestCase
         foreach ($cases as $i => [$local, $source, $expected]) {
             $this->assertSame($expected, Order::where('order_sn', "F$i")->firstOrFail()->status->value, "$local <- $source");
         }
+    }
+
+    /** The same parcel kept twice here: the booking row and the order row. */
+    private function seedSplitBooking(array $booking = []): array
+    {
+        $bookingRow = $this->seedOrder('BK1', 'ready_to_pickup');
+        $bookingRow->forceFill($booking + ['booking_sn' => 'BK1'])->save();
+        $bookingRow->order_items()->update(['order_item_id' => ShopeeBookingSync::ITEM_PREFIX . '1-1']);
+
+        return [$bookingRow, $this->seedOrder('SN1', 'ready_to_pickup')];
+    }
+
+    private function fakePage(array ...$payloads): void
+    {
+        config(['marketplace.mirror.source_url' => 'https://prod.test', 'marketplace.mirror.token' => 't']);
+        Http::fake(['prod.test/*' => Http::response(['data' => $payloads, 'more' => false, 'next' => ['since' => '2026-12-23 08:00:00', 'after_id' => 'z']])]);
+    }
+
+    private function mergedPayload(): array
+    {
+        return $this->payload('SN1', 'shipped', ['booking_sn' => 'BK1', 'awb_code' => 'RESI1']);
+    }
+
+    public function test_pull_merges_a_booking_kept_as_two_rows(): void
+    {
+        [$bookingRow, $orderRow] = $this->seedSplitBooking();
+        $bookingRow->order_items()->update(['sku' => 'K-1', 'is_checked' => true]);
+        $scanned = $bookingRow->order_items()->value('id');
+        $this->fakePage($this->mergedPayload());
+
+        $this->artisan('orders:mirror-pull', ['--reset' => true])->assertSuccessful();
+
+        $this->assertSame(1, Order::withTrashed()->count());
+        $row = Order::firstOrFail();
+        $this->assertSame([$bookingRow->id, 'SN1', 'BK1', 'RESI1'], [$row->id, $row->order_sn, $row->booking_sn, $row->awb_code]);
+        $this->assertSame(['9'], $row->order_items()->pluck('order_item_id')->all(), 'booking items are not doubled');
+        $this->assertSame([$scanned], $row->order_items()->where('is_checked', true)->pluck('id')->all(), 'scan progress stays');
+    }
+
+    public function test_pull_keeps_the_row_the_warehouse_outbounded(): void
+    {
+        [, $orderRow] = $this->seedSplitBooking();
+        $orderRow->forceFill(['is_outbounded' => true])->save();
+        $this->fakePage($this->mergedPayload());
+
+        $this->artisan('orders:mirror-pull', ['--reset' => true])->assertSuccessful();
+
+        $this->assertSame(1, Order::withTrashed()->count());
+        $this->assertSame('BK1', $orderRow->refresh()->booking_sn);
+    }
+
+    public function test_pull_survives_two_outbounded_rows_and_a_deleted_booking(): void
+    {
+        [$bookingRow, $orderRow] = $this->seedSplitBooking(['is_outbounded' => true]);
+        $orderRow->forceFill(['is_outbounded' => true])->save();
+        $deleted = $this->seedOrder('BK2');
+        $deleted->forceFill(['booking_sn' => 'BK2'])->save();
+        $deleted->delete();
+        $this->fakePage($this->mergedPayload(), $this->payload('SN2', 'ready_to_ship', ['booking_sn' => 'BK2']));
+
+        $this->artisan('orders:mirror-pull', ['--reset' => true])->assertSuccessful();
+
+        $this->assertNull($orderRow->refresh()->booking_sn);
+        $this->assertSame('RESI1', $orderRow->awb_code);
+        $this->assertNotNull($bookingRow->fresh());
+        $this->assertNull(Order::where('order_sn', 'SN2')->firstOrFail()->booking_sn);
+    }
+
+    public function test_one_bad_order_does_not_block_the_rest(): void
+    {
+        $this->fakePage($this->payload('BAD', 'no_such_status'), $this->payload('GOOD', 'ready_to_ship'));
+
+        $this->artisan('orders:mirror-pull', ['--reset' => true])
+            ->expectsOutputToContain('BAD')
+            ->assertFailed();
+
+        $this->assertTrue(Order::where('order_sn', 'GOOD')->exists());
+        $this->assertSame('2026-12-23 08:00:00', Cache::get('orders-mirror-cursor')['since']);
     }
 
     public function test_read_only_mode_blocks_shipping_and_token_rotation(): void

@@ -7,12 +7,15 @@ use App\Models\MasterData\Marketplace;
 use App\Models\MasterData\OnlineStore;
 use App\Models\Transactions\Order;
 use App\Models\Transactions\OrderItem;
+use App\Services\ShopeeBookingSync;
 use App\Support\PiiMask;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * Test app: copies Shopee/TikTok orders from the app that owns the marketplace
@@ -52,6 +55,7 @@ class PullMirroredOrders extends Command
         ];
 
         $total = 0;
+        $failed = 0;
 
         do {
             $response = Http::withToken($token)->acceptJson()->timeout(60)->get($source . '/api/mirror/orders', [
@@ -69,8 +73,16 @@ class PullMirroredOrders extends Command
             $page = $response->json();
 
             foreach ($page['data'] ?? [] as $payload) {
-                $this->upsert($payload, (bool) $this->option('sync-status'));
-                $total++;
+                // One bad order must not stop the ones behind it: the cursor would never move again.
+                try {
+                    $this->upsert($payload, (bool) $this->option('sync-status'));
+                    $total++;
+                } catch (Throwable $e) {
+                    $sn = $payload['order_sn'] ?? '?';
+                    $this->error("Order {$sn} skipped: {$e->getMessage()}");
+                    Log::error("Order mirror skipped {$sn}", ['error' => $e->getMessage()]);
+                    $failed++;
+                }
             }
 
             // Saved per page so a failure later in the run does not repeat finished pages.
@@ -82,7 +94,7 @@ class PullMirroredOrders extends Command
 
         $this->info("Mirrored {$total} order(s).");
 
-        return self::SUCCESS;
+        return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
 
     private function upsert(array $p, bool $syncStatus): void
@@ -106,8 +118,20 @@ class PullMirroredOrders extends Command
 
             $bookingSn = $p['booking_sn'] ?? null;
             // A booking is renamed to its order number once matched, so look for both.
-            $order = Order::where('order_sn', $p['order_sn'])->first()
-                ?? ($bookingSn ? Order::where('booking_sn', $bookingSn)->first() : null);
+            $order = Order::where('order_sn', $p['order_sn'])->first();
+            $booking = $bookingSn ? Order::withTrashed()->where('booking_sn', $bookingSn)->first() : null;
+
+            if ($booking?->trashed()) {
+                // Deleted by hand: it stays deleted, and it still holds the unique booking number.
+                $bookingSn = null;
+            } elseif ($order && $booking && !$order->is($booking)) {
+                // Both were stored before prod matched them: keep one, as prod does.
+                $order = app(ShopeeBookingSync::class)->merge($order, $booking);
+                if ($booking->exists && !$order->is($booking)) {
+                    $bookingSn = null; // both outbounded: merge() keeps both rows and logs it
+                }
+            }
+            $order ??= $booking?->trashed() ? null : $booking;
 
             $fields = collect($p)->only([
                 'awb_code', 'total_price', 'total_shipping', 'total_amount', 'customer_name', 'customer_phone',
@@ -134,7 +158,24 @@ class PullMirroredOrders extends Command
                     + ($status ? ['status' => $status] : []));
             }
 
-            foreach ($p['items'] ?? [] as $item) {
+            $items = $p['items'] ?? [];
+            $incomingIds = array_map(fn ($item) => (string) $item['order_item_id'], $items);
+            // Rows stored under the booking, which the order now lists under its own item ids.
+            $fromBooking = $order->order_items()
+                ->where('order_item_id', 'like', ShopeeBookingSync::ITEM_PREFIX . '%')
+                ->whereNotIn('order_item_id', $incomingIds)
+                ->get();
+
+            foreach ($items as $item) {
+                $bookingItem = $fromBooking->first(fn ($row) => (string) $row->color === (string) ($item['color'] ?? null)
+                    && (string) $row->size === (string) ($item['size'] ?? null)
+                    && (string) $row->sku === (string) ($item['sku'] ?? null));
+                if ($bookingItem) {
+                    // Renamed rather than replaced, so scan progress stays with it.
+                    $bookingItem->update(['order_item_id' => (string) $item['order_item_id']]);
+                    $fromBooking = $fromBooking->reject(fn ($row) => $row->is($bookingItem));
+                }
+
                 OrderItem::updateOrCreate(
                     [
                         'order_id' => $order->id,
@@ -144,6 +185,11 @@ class PullMirroredOrders extends Command
                     ],
                     collect($item)->only(['sku', 'item_name', 'price', 'discounted_price', 'quantity_purchased'])->all()
                 );
+            }
+
+            // Booking rows the order does not have, unless the warehouse already worked on them.
+            if ($items && !$order->is_outbounded) {
+                $fromBooking->whereNull('item_prepared_at')->each->forceDelete();
             }
         });
     }
