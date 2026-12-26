@@ -96,7 +96,7 @@ class StockOpnameController extends Controller
         if (!$rack) {
             return $this->errorResponse(404, 'Rak tidak ditemukan');
         }
-        $items = collect($service->expected($rack))->sortBy([['model', 'asc'], ['color', 'asc'], ['size', 'asc']])->values();
+        $items = collect($service->expected($rack))->sortBy(fn($r) => [$r['model'], $r['color'], \App\Models\MasterData\Size::sortKey($r['size'])])->values();
 
         return $this->successResponse([
             'rack' => ['id' => $rack->id, 'code' => $rack->code, 'name' => $rack->name, 'warehouse' => $rack->warehouse?->name],
@@ -186,7 +186,7 @@ class StockOpnameController extends Controller
                 'counted_qty' => $i->counted_qty,
                 'difference' => $i->counted_qty - $i->system_qty,
                 'manual' => $i->is_manual,
-            ])->sortBy([['model', 'asc'], ['color', 'asc'], ['size', 'asc']])->values(),
+            ])->sortBy(fn($r) => [$r['model'], $r['color'], \App\Models\MasterData\Size::sortKey($r['size'])])->values(),
             // Only what needs attention; matching barcodes are just counted.
             'problems' => $opname->barcodes->where('result', '!=', StockOpnameService::FOUND)
                 ->map(fn($b) => ['barcode' => $b->barcode, 'result' => $b->result, 'note' => $b->note])

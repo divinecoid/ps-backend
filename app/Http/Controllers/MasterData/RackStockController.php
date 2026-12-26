@@ -52,7 +52,7 @@ class RackStockController extends Controller
 
         $items = collect($items)
             ->filter(fn($i) => $i['quantity'] > 0)
-            ->sortBy([['model', 'asc'], ['color', 'asc'], ['size', 'asc']])
+            ->sortBy(fn($r) => [$r['model'], $r['color'], \App\Models\MasterData\Size::sortKey($r['size'])])
             ->values();
 
         return $this->successResponse([

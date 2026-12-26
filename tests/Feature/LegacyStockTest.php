@@ -2,7 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Transaction\ManualOutboundController;
 use App\Models\MasterData\InventoryDetail;
+use App\Models\MasterData\Size;
+use Illuminate\Http\Request;
 use App\Models\MasterData\Product;
 use App\Services\LegacyStockService;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +62,29 @@ class LegacyStockTest extends TestCase
     private function service(): LegacyStockService
     {
         return app(LegacyStockService::class);
+    }
+
+    public function test_manual_outbound_refuses_a_piece_that_is_still_in_the_big_warehouse(): void
+    {
+        $this->inputDozens(1);
+        $barcode = 'CMT|LAMA|LP|RED|M|P|1';
+        $scan = fn() => app(ManualOutboundController::class)
+            ->validateBarcode(Request::create('/', 'POST', ['barcode' => $barcode]));
+
+        $refused = $scan();
+        $this->assertSame(400, $refused->getStatusCode());
+        $this->assertStringContainsString('Gudang Kecil', $refused->getData()->message);
+
+        Product::where('barcode', $barcode)->update(['rack_id' => $this->ids['smallRack']]);
+        $this->assertSame(200, $scan()->getStatusCode());
+    }
+
+    public function test_sizes_sort_by_clothing_order(): void
+    {
+        $sizes = ['XL', 'L', '2XL', 'S', 'ALL', 'M'];
+        usort($sizes, fn($a, $b) => Size::sortKey($a) <=> Size::sortKey($b));
+
+        $this->assertSame(['S', 'M', 'L', 'XL', '2XL', 'ALL'], $sizes);
     }
 
     /** Dozens that share one series typed by the user. */

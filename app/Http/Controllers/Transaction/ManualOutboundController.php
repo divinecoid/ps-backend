@@ -16,6 +16,8 @@ class ManualOutboundController extends Controller
 {
     use CrudTrait;
 
+    private const NOT_IN_SMALL_WAREHOUSE = 'Barang ini belum ada di rak Gudang Kecil. Mutasi dulu, baru scan outbound.';
+
     private function structure()
     {
         return fn(ManualOutbound $data) => [
@@ -126,6 +128,10 @@ class ManualOutboundController extends Controller
                     return $this->errorResponse(400, 'Produk dengan barcode ini sudah pernah dikeluarkan (stok habis).');
                 }
 
+                if (!$product->isInSmallWarehouse()) {
+                    return $this->errorResponse(400, self::NOT_IN_SMALL_WAREHOUSE);
+                }
+
                 return $this->successResponse([
                     'product' => [
                         'id'      => $product->id,
@@ -180,6 +186,7 @@ class ManualOutboundController extends Controller
                 // Pre-validate semua barcode sebelum memulai transaksi
                 $invalidBarcodes  = [];
                 $scannedBarcodes  = [];
+                $bigBarcodes      = [];
                 $productsToProcess = [];
 
                 foreach ($barcodes as $barcode) {
@@ -201,7 +208,18 @@ class ManualOutboundController extends Controller
                         continue;
                     }
 
+                    if (!$product->isInSmallWarehouse()) {
+                        $bigBarcodes[] = $barcode;
+                        continue;
+                    }
+
                     $productsToProcess[$barcode] = $product;
+                }
+
+                if ($bigBarcodes) {
+                    return $this->errorResponse(422, count($bigBarcodes) . ' barcode: ' . self::NOT_IN_SMALL_WAREHOUSE, [
+                        'not_in_small_warehouse' => $bigBarcodes,
+                    ]);
                 }
 
                 $totalInvalid  = count($invalidBarcodes);
@@ -230,7 +248,7 @@ class ManualOutboundController extends Controller
                             // supaya baris gudang kecil yang terpotong, dan tidak ada
                             // dua proses yang memotong baris yang sama.
                             $product = Product::pickForOutbound($barcode, lock: true);
-                            if (!$product || $product->trashed()) {
+                            if (!$product || $product->trashed() || !$product->isInSmallWarehouse()) {
                                 throw new \RuntimeException("Barcode {$barcode} sudah tidak tersedia.");
                             }
 

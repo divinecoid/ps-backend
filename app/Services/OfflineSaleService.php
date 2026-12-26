@@ -72,7 +72,7 @@ class OfflineSaleService
                 'dozens' => intdiv((int) $i->detail_sum_quantity, self::DOZEN_QTY),
             ])
             ->filter(fn($i) => $i['pieces'] > 0)
-            ->sortBy([['model', 'asc'], ['color', 'asc'], ['size', 'asc']])
+            ->sortBy(fn($r) => [$r['model'], $r['color'], \App\Models\MasterData\Size::sortKey($r['size'])])
             ->values()
             ->all();
     }

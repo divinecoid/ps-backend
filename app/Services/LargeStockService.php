@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\MasterData\Size;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -42,8 +43,10 @@ class LargeStockService
                 i.color_id, c.name as color_name, c.code as color_code, c.low_stock_dozen,
                 i.size_id, s.name as size_name, s.code as size_code,
                 COALESCE(SUM(d.quantity), 0) as quantity')
-            ->orderBy('m.name')->orderBy('c.name')->orderBy('s.name')
-            ->get();
+            ->orderBy('m.name')->orderBy('c.name')
+            ->get()
+            ->sortBy(fn($r) => [$r->model_name, $r->color_name, Size::sortKey($r->size_name)])
+            ->values();
     }
 
     /**
@@ -146,7 +149,7 @@ class LargeStockService
             }
         }
 
-        return $byKey->values()->sortBy([['model_name', 'asc'], ['color_name', 'asc'], ['size_name', 'asc']])->values();
+        return $byKey->values()->sortBy(fn($r) => [$r->model_name, $r->color_name, Size::sortKey($r->size_name)])->values();
     }
 
     /**

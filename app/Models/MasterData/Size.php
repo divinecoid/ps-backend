@@ -21,6 +21,18 @@ class Size extends Model
         'name'
     ];
 
+    private const ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', '4XL', '5XL', '6XL'];
+
+    /** Sort key that follows clothing sizes (S, M, L, XL...), not the alphabet. Unknown names go last. */
+    public static function sortKey(?string $name): string
+    {
+        $upper = strtoupper(trim((string) $name));
+        $upper = ['2XL' => 'XXL', '3XL' => 'XXXL'][$upper] ?? $upper;
+        $rank = array_search($upper, self::ORDER, true);
+
+        return sprintf('%02d|%s', $rank === false ? count(self::ORDER) : $rank, $upper);
+    }
+
     // Define relationship with Product model
     public function product()
     {
